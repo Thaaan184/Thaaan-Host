@@ -18,9 +18,9 @@ Unduh paket rilis terbaru dari halaman [Releases](https://github.com/Thaaan184/T
 
 | Berkas | Cara Pakai | Keterangan |
 |---|---|---|
-| `Thaaan-Host-v1.2.0-x64-setup.exe` | Jalankan wizard instalasi | Pilihan paling praktis. Terpasang per pengguna tanpa hak administrator dan muncul di Start Menu. |
-| `Thaaan-Host-v1.2.0-x64.msi` | Jalankan Windows Installer | Cocok untuk pemasangan tingkat sistem atau pengelolaan paket standar Windows. |
-| `Thaaan-Host-v1.2.0-win64-portable.zip` | Ekstrak ke folder permanen lalu jalankan `ThaaanHost.exe` | Tidak menulis entri instalasi ke Windows. Hindari mengekstrak ke folder sementara. |
+| `Thaaan-Host-v1.2.1-x64-setup.exe` | Jalankan wizard instalasi | Pilihan paling praktis. Terpasang per pengguna tanpa hak administrator dan muncul di Start Menu. |
+| `Thaaan-Host-v1.2.1-x64.msi` | Jalankan Windows Installer | Cocok untuk pemasangan tingkat sistem atau pengelolaan paket standar Windows. |
+| `Thaaan-Host-v1.2.1-win64-portable.zip` | Ekstrak ke folder permanen lalu jalankan `ThaaanHost.exe` | Tidak menulis entri instalasi ke Windows. Hindari mengekstrak ke folder sementara. |
 
 Setelah aplikasi terbuka, jendela utama akan menampilkan tiga strip kanal insert (`1-2`, `3-4`, dan `5-6`). Pengaturan dan state plugin tersimpan otomatis di `%APPDATA%\ThaaanHost\config.json`.
 
@@ -52,7 +52,7 @@ Thaaan Host memindai tiga folder plugin standar Windows secara otomatis:
 Ikuti urutan ini untuk menambahkan plugin atau extension baru seperti **Thaaan Amp**:
 
 1. **Pasang extension VST3:**
-   - Untuk [Thaaan Amp](https://github.com/Thaaan184/VST3-Extention/releases), jalankan installer `Thaaan-Amp-v1.1.0-x64-setup.exe` agar berkas langsung terpasang ke `C:\Program Files\Common Files\VST3\ThaaanAmp.vst3\`.
+   - Untuk [Thaaan Amp](https://github.com/Thaaan184/VST3-Extention/releases), jalankan installer `Thaaan-Amp-v1.1.1-x64-setup.exe` agar berkas langsung terpasang ke `C:\Program Files\Common Files\VST3\ThaaanAmp.vst3\`.
    - Untuk plugin portabel berbentuk `.vst3` lainnya, buka dialog **Setup** di Thaaan Host, tekan **Open Folder** pada baris `VST3 Extensions`, lalu salin folder atau berkas `.vst3` tersebut ke direktori yang terbuka.
 2. **Tambahkan folder kustom (opsional untuk VST2/VST3 di lokasi lain):**
    - Klik **Folders (N)** di bar bawah sebelah kiri untuk membuka panel folder.
