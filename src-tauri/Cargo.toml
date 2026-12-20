@@ -1,0 +1,20 @@
+[package]
+name = "thaaan-host"
+version = "1.0.0"
+edition = "2021"
+
+[[bin]]
+name = "ThaaanHost"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+asio-insert = { path = "../crates/asio-insert" }
+plugin-host = { path = "../crates/plugin-host" }
+vm-bridge = { path = "../crates/vm-bridge" }
+parking_lot = "0.12"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tauri = { version = "2", features = ["tray-icon", "image-png"] }

@@ -4,6 +4,7 @@ members = [
     "crates/asio-insert",
     "crates/plugin-host",
     "crates/vm-bridge",
+    "src-tauri",
 ]
 
 [profile.release]
