@@ -1,13 +1,20 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod startup;
+
 use asio_insert::{AsioEngine, AsioSharedState, AsioStatusSnapshot};
 use parking_lot::Mutex;
 use plugin_host::{
     scan_plugins as scan_plugin_dirs, AudioRack, HostConfig, PluginDescriptor, PluginSlotConfig,
 };
 use serde::Serialize;
+use std::path::Path;
+use std::process::Command;
 use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Manager, State, WindowEvent};
@@ -17,19 +24,21 @@ use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
 };
-use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
-use winreg::RegKey;
 
-const RUN_KEY_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const RUN_VALUE_NAME: &str = "ThaaanHost";
 const SINGLE_INSTANCE_MUTEX: &str = "Local\\ThaaanHostSingleInstance";
+const VM_CANDIDATES: &[&str] = &[
+    r"C:\Program Files (x86)\VB\Voicemeeter\voicemeeterpro_x64.exe",
+    r"C:\Program Files (x86)\VB\Voicemeeter\voicemeeter8x64.exe",
+    r"C:\Program Files (x86)\VB\Voicemeeter\voicemeeter.exe",
+];
 
 struct AppState {
     rack: Arc<AudioRack>,
     asio: Mutex<Option<AsioEngine>>,
     asio_shared: Arc<AsioSharedState>,
-    vm: Mutex<VmBridge>,
-    last_vm: Mutex<VmStatusSnapshot>,
+    vm: Arc<Mutex<VmBridge>>,
+    last_vm: Arc<Mutex<VmStatusSnapshot>>,
+    watchdog_stop: Arc<AtomicBool>,
     startup_warnings: Mutex<Vec<String>>,
     autostart_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
 }
@@ -68,33 +77,6 @@ fn acquire_single_instance_or_focus() -> Option<*mut std::ffi::c_void> {
     }
 }
 
-fn read_autostart_enabled() -> bool {
-    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    let Ok(key) = hkcu.open_subkey_with_flags(RUN_KEY_PATH, KEY_READ) else {
-        return false;
-    };
-    key.get_value::<String, _>(RUN_VALUE_NAME)
-        .map(|v| !v.trim().is_empty())
-        .unwrap_or(false)
-}
-
-fn write_autostart_enabled(enabled: bool) -> Result<bool, String> {
-    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    let (key, _) = hkcu
-        .create_subkey_with_flags(RUN_KEY_PATH, KEY_READ | KEY_WRITE)
-        .map_err(|e| format!("Gagal membuka registry Run: {e}"))?;
-    if enabled {
-        let exe = std::env::current_exe()
-            .map_err(|e| format!("Gagal membaca path executable: {e}"))?;
-        let cmd = format!("\"{}\" --tray", exe.to_string_lossy());
-        key.set_value(RUN_VALUE_NAME, &cmd)
-            .map_err(|e| format!("Gagal menyimpan autostart: {e}"))?;
-    } else {
-        let _ = key.delete_value(RUN_VALUE_NAME);
-    }
-    Ok(read_autostart_enabled())
-}
-
 fn sync_autostart_check(state: &AppState, enabled: bool) {
     if let Some(item) = state.autostart_item.lock().as_ref() {
         let _ = item.set_checked(enabled);
@@ -112,8 +94,7 @@ fn show_main_window(app: &tauri::AppHandle) {
 #[tauri::command]
 fn get_status(state: State<'_, AppState>) -> HostStatusPayload {
     let asio = state.asio_shared.snapshot_and_drain_peaks();
-    let vm = state.vm.lock().poll_snapshot();
-    *state.last_vm.lock() = vm.clone();
+    let vm = state.last_vm.lock().clone();
     let rack = state.rack.snapshot_ui_state();
     let warnings = std::mem::take(&mut *state.startup_warnings.lock());
     HostStatusPayload {
@@ -126,14 +107,28 @@ fn get_status(state: State<'_, AppState>) -> HostStatusPayload {
 
 #[tauri::command]
 fn get_autostart() -> bool {
-    read_autostart_enabled()
+    startup::is_autostart_enabled()
 }
 
 #[tauri::command]
 fn set_autostart(state: State<'_, AppState>, enabled: bool) -> Result<bool, String> {
-    let actual = write_autostart_enabled(enabled)?;
+    let actual = startup::set_autostart_enabled(enabled)?;
     sync_autostart_check(&state, actual);
     Ok(actual)
+}
+
+#[tauri::command]
+fn launch_voicemeeter() -> Result<(), String> {
+    for exe in VM_CANDIDATES {
+        let p = Path::new(exe);
+        if p.is_file() {
+            Command::new(p)
+                .spawn()
+                .map_err(|e| format!("Failed to start Voicemeeter: {e}"))?;
+            return Ok(());
+        }
+    }
+    Err("Voicemeeter executable not found".to_string())
 }
 
 #[tauri::command]
@@ -141,7 +136,7 @@ async fn scan_plugins(state: State<'_, AppState>) -> Result<Vec<PluginDescriptor
     let custom = state.rack.custom_scan_dirs();
     tauri::async_runtime::spawn_blocking(move || scan_plugin_dirs(&custom))
         .await
-        .map_err(|e| format!("Scan task gagal: {e}"))
+        .map_err(|e| format!("Scan failed: {e}"))
 }
 
 #[tauri::command]
@@ -168,7 +163,7 @@ fn remove_plugin(
     if state.rack.remove_plugin(strip_index, &slot_id) {
         Ok(())
     } else {
-        Err("Slot plugin tidak ditemukan".to_string())
+        Err("Plugin slot not found".to_string())
     }
 }
 
@@ -182,7 +177,7 @@ fn toggle_plugin_bypass(
     if state.rack.set_slot_bypass(strip_index, &slot_id, bypassed) {
         Ok(())
     } else {
-        Err("Slot plugin tidak ditemukan".to_string())
+        Err("Plugin slot not found".to_string())
     }
 }
 
@@ -225,11 +220,16 @@ fn vm_toggle(
     field: String,
     on: bool,
 ) -> Result<(), String> {
-    state
+    let res = state
         .vm
         .lock()
         .set_strip_toggle(strip_index, &field, on)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string());
+    if res.is_ok() {
+        let snap = state.vm.lock().poll_snapshot();
+        *state.last_vm.lock() = snap;
+    }
+    res
 }
 
 #[tauri::command]
@@ -238,8 +238,8 @@ fn add_custom_scan_dir(state: State<'_, AppState>, dir: String) -> Result<Vec<St
     if clean.is_empty() {
         return Ok(state.rack.custom_scan_dirs());
     }
-    if !std::path::Path::new(&clean).is_dir() {
-        return Err(format!("Folder tidak ditemukan: {clean}"));
+    if !Path::new(&clean).is_dir() {
+        return Err(format!("Folder not found: {clean}"));
     }
     let mut dirs = state.rack.custom_scan_dirs();
     if !dirs.iter().any(|d| d.eq_ignore_ascii_case(&clean)) {
@@ -272,6 +272,7 @@ fn save_now(state: State<'_, AppState>) -> Result<(), String> {
 
 fn shutdown_app(app: &tauri::AppHandle) {
     let state = app.state::<AppState>();
+    state.watchdog_stop.store(true, Ordering::Release);
     if let Some(mut asio) = state.asio.lock().take() {
         asio.stop();
     }
@@ -282,6 +283,8 @@ fn main() {
     let Some(instance_mutex) = acquire_single_instance_or_focus() else {
         return;
     };
+
+    startup::migrate_legacy_run_key();
 
     let start_in_tray = std::env::args().any(|a| {
         a.eq_ignore_ascii_case("--tray") || a.eq_ignore_ascii_case("--minimized")
@@ -298,8 +301,12 @@ fn main() {
     let mut startup_warnings = Vec::new();
     match rack.load_config_if_exists() {
         Ok(mut w) => startup_warnings.append(&mut w),
-        Err(e) => startup_warnings.push(format!("Gagal memuat config: {e}")),
+        Err(e) => startup_warnings.push(format!("Config load failed: {e}")),
     }
+
+    let vm = Arc::new(Mutex::new(VmBridge::default()));
+    let initial_vm = vm.lock().poll_snapshot();
+    let last_vm = Arc::new(Mutex::new(initial_vm.clone()));
 
     let rack_cb = rack.clone();
     let asio_engine = AsioEngine::start(Arc::new(move |block| {
@@ -312,14 +319,17 @@ fn main() {
             block.out_r,
         );
     }));
+    asio_engine.set_vm_running(initial_vm.connected);
     let asio_shared = asio_engine.shared();
+    let watchdog_stop = Arc::new(AtomicBool::new(false));
 
     let app_state = AppState {
         rack,
         asio: Mutex::new(Some(asio_engine)),
         asio_shared,
-        vm: Mutex::new(VmBridge::default()),
-        last_vm: Mutex::new(VmStatusSnapshot::default()),
+        vm,
+        last_vm,
+        watchdog_stop,
         startup_warnings: Mutex::new(startup_warnings),
         autostart_item: Mutex::new(None),
     };
@@ -331,7 +341,7 @@ fn main() {
                 api.prevent_close();
                 let _ = window.hide();
                 let rack_save = window.app_handle().state::<AppState>().rack.clone();
-                let _ = std::thread::Builder::new()
+                let _ = thread::Builder::new()
                     .name("thaaan-hide-save".to_string())
                     .spawn(move || {
                         let _ = rack_save.save_config();
@@ -350,9 +360,9 @@ fn main() {
             let item_autostart = CheckMenuItem::with_id(
                 app,
                 "autostart",
-                "Start with Windows (Tray)",
+                "System Tray (Run at Startup)",
                 true,
-                read_autostart_enabled(),
+                startup::is_autostart_enabled(),
                 None::<&str>,
             )?;
             let sep2 = PredefinedMenuItem::separator(app)?;
@@ -376,7 +386,7 @@ fn main() {
 
             let mut builder = TrayIconBuilder::with_id("main-tray")
                 .menu(&menu)
-                .tooltip("Thaaan Host - Voicemeeter Insert Rack")
+                .tooltip("Thaaan Host - Waiting for Voicemeeter")
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| {
                     let state = app.state::<AppState>();
@@ -395,8 +405,8 @@ fn main() {
                             state.rack.set_bypass_all(!cur);
                         }
                         "autostart" => {
-                            let next = !read_autostart_enabled();
-                            if let Ok(actual) = write_autostart_enabled(next) {
+                            let next = !startup::is_autostart_enabled();
+                            if let Ok(actual) = startup::set_autostart_enabled(next) {
                                 sync_autostart_check(&state, actual);
                             }
                         }
@@ -429,7 +439,39 @@ fn main() {
             {
                 builder = builder.icon(fallback);
             }
-            builder.build(app)?;
+            let tray = builder.build(app)?;
+
+            // Background Voicemeeter lifecycle watchdog (runs even while hidden in tray)
+            let handle = app.handle().clone();
+            let stop = app.state::<AppState>().watchdog_stop.clone();
+            let _ = thread::Builder::new()
+                .name("thaaan-vm-watchdog".to_string())
+                .spawn(move || {
+                    let mut last_tooltip = String::new();
+                    while !stop.load(Ordering::Acquire) {
+                        let (snap, asio_on) = {
+                            let st = handle.state::<AppState>();
+                            let snap = st.vm.lock().poll_snapshot();
+                            *st.last_vm.lock() = snap.clone();
+                            if let Some(asio) = st.asio.lock().as_ref() {
+                                asio.set_vm_running(snap.connected);
+                            }
+                            let asio_on = st.asio_shared.is_connected();
+                            (snap, asio_on)
+                        };
+                        let tooltip = if snap.connected {
+                            let mode = if asio_on { "ASIO" } else { "reconnecting" };
+                            format!("Thaaan Host - {} ({mode})", snap.vm_type)
+                        } else {
+                            "Thaaan Host - Waiting for Voicemeeter".to_string()
+                        };
+                        if tooltip != last_tooltip {
+                            let _ = tray.set_tooltip(Some(&tooltip));
+                            last_tooltip = tooltip;
+                        }
+                        thread::sleep(Duration::from_millis(1000));
+                    }
+                });
 
             if !start_in_tray {
                 show_main_window(app.handle());
@@ -440,6 +482,7 @@ fn main() {
             get_status,
             get_autostart,
             set_autostart,
+            launch_voicemeeter,
             scan_plugins,
             add_plugin,
             remove_plugin,

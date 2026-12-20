@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="id">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -9,46 +9,73 @@
   <body>
     <div id="app" class="app-shell">
       <header class="topbar">
-        <div class="brand">
-          <span class="brand-led" aria-hidden="true"></span>
-          <h1>THAAAN HOST</h1>
-        </div>
-        <div class="status-group" aria-label="Status audio">
-          <button type="button" id="asio-badge" class="status-chip" title="Klik untuk reconnect ASIO">
+        <h1 class="brand-title">Thaaan Host</h1>
+
+        <div class="telemetry-bar" role="group" aria-label="Audio engine status">
+          <button type="button" id="asio-badge" class="tel-btn" title="Reconnect ASIO">
             <span class="dot" aria-hidden="true"></span>
-            <span id="asio-text" class="mono">ASIO OFF</span>
+            <span id="asio-text" class="mono">ASIO Off</span>
           </button>
-          <span id="asio-metrics" class="status-metrics mono">-- kHz | -- smp | 0.0% | 0 xrun</span>
-          <span id="vm-badge" class="status-chip status-static">
+          <span class="tel-sep" aria-hidden="true"></span>
+          <button type="button" id="vm-badge" class="tel-btn" title="Voicemeeter connection">
             <span class="dot" aria-hidden="true"></span>
-            <span id="vm-text" class="mono">VM OFF</span>
-          </span>
+            <span id="vm-text" class="mono">VM Off</span>
+          </button>
         </div>
+
         <div class="topbar-actions">
-          <button type="button" id="btn-autostart" class="btn btn-amber-toggle" aria-pressed="false" title="Jalankan otomatis di system tray saat Windows mulai">Auto-Tray</button>
-          <button type="button" id="btn-scan" class="btn">Scan Plugins</button>
-          <button type="button" id="btn-bypass-all" class="btn btn-toggle" aria-pressed="false">Bypass All</button>
+          <button
+            type="button"
+            id="btn-autostart"
+            class="btn btn-startup"
+            aria-pressed="false"
+            title="Start in system tray with Windows (Startup folder)"
+          >
+            <span class="dot" aria-hidden="true"></span>
+            <span>Startup</span>
+          </button>
+          <button type="button" id="btn-scan" class="btn">Scan</button>
+          <button type="button" id="btn-bypass-all" class="btn btn-bypass" aria-pressed="false">Bypass</button>
         </div>
       </header>
 
-      <div id="toast-bar" class="toast-bar" role="status" aria-live="polite" hidden></div>
-
-      <main id="strips-grid" class="strips-grid" aria-label="Kanal Insert Voicemeeter"></main>
+      <main id="strips-grid" class="strips-grid" aria-label="Voicemeeter insert strips"></main>
 
       <footer class="bottom-bar">
-        <div class="scan-dirs-wrap">
-          <label for="custom-dir-input" class="sr-only">Folder plugin kustom</label>
+        <button
+          type="button"
+          id="btn-folders"
+          class="btn-plain mono"
+          aria-expanded="false"
+          aria-controls="folders-drawer"
+        >Folders (0)</button>
+        <div class="footer-meta mono" id="plugin-count">0 plugins</div>
+      </footer>
+
+      <section
+        id="folders-drawer"
+        class="folders-drawer"
+        aria-label="Custom plugin folders"
+        hidden
+      >
+        <div class="drawer-head">
+          <h2 class="drawer-title">Plugin Folders</h2>
+          <button type="button" id="btn-close-folders" class="btn-icon" aria-label="Close folders drawer">&times;</button>
+        </div>
+        <div id="custom-dirs-list" class="dir-list"></div>
+        <div class="drawer-add">
+          <label for="custom-dir-input" class="sr-only">Folder path</label>
           <input
             id="custom-dir-input"
             type="text"
             class="text-input mono"
-            placeholder="Tambah folder plugin (mis. D:\VST)"
+            placeholder="D:\VST"
           />
-          <button type="button" id="btn-add-dir" class="btn btn-sm">+ Folder</button>
-          <div id="custom-dirs-list" class="dir-chips" aria-label="Daftar folder kustom"></div>
+          <button type="button" id="btn-add-dir" class="btn btn-sm">Add</button>
         </div>
-        <div class="footer-meta mono" id="plugin-count">0 plugin terdeteksi</div>
-      </footer>
+      </section>
+
+      <div id="toast-bar" class="toast-bar" role="status" aria-live="polite" hidden></div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

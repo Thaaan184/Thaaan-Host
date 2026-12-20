@@ -79,6 +79,7 @@ pub struct AsioSharedState {
     buffer_size: AtomicU32,
     cpu_load_pct: AtomicF32,
     xrun_count: AtomicU64,
+    callback_count: AtomicU64,
     in_peaks: [[AtomicF32; 2]; STRIP_COUNT],
     out_peaks: [[AtomicF32; 2]; STRIP_COUNT],
     driver_name: Mutex<String>,
@@ -100,12 +101,17 @@ impl AsioSharedState {
             buffer_size: AtomicU32::new(0),
             cpu_load_pct: AtomicF32::new(0.0),
             xrun_count: AtomicU64::new(0),
+            callback_count: AtomicU64::new(0),
             in_peaks: Default::default(),
             out_peaks: Default::default(),
             driver_name: Mutex::new("Voicemeeter Insert Virtual ASIO".to_string()),
             sample_format: Mutex::new(String::new()),
             last_error: Mutex::new(None),
         }
+    }
+
+    pub fn is_connected(&self) -> bool {
+        self.connected.load(Ordering::Acquire)
     }
 
     pub fn snapshot_and_drain_peaks(&self) -> AsioStatusSnapshot {
@@ -184,6 +190,7 @@ unsafe extern "C" fn asio_buffer_switch(double_buffer_index: i32, _direct_proces
     if !ctx_ptr.is_null() {
         let start = Instant::now();
         let ctx = &mut *ctx_ptr;
+        ctx.shared.callback_count.fetch_add(1, Ordering::Relaxed);
         let idx = (double_buffer_index & 1) as usize;
         let frames = ctx.buffer_size.min(MAX_BLOCK_FRAMES);
 
@@ -318,6 +325,7 @@ pub struct AsioEngine {
     shared: Arc<AsioSharedState>,
     stop_flag: Arc<AtomicBool>,
     reconnect_flag: Arc<AtomicBool>,
+    vm_running: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -326,15 +334,17 @@ impl AsioEngine {
         let shared = Arc::new(AsioSharedState::new());
         let stop_flag = Arc::new(AtomicBool::new(false));
         let reconnect_flag = Arc::new(AtomicBool::new(false));
+        let vm_running = Arc::new(AtomicBool::new(true));
 
         let s_clone = shared.clone();
         let stop_clone = stop_flag.clone();
         let rec_clone = reconnect_flag.clone();
+        let vm_clone = vm_running.clone();
 
         let thread = thread::Builder::new()
             .name("thaaan-asio-com".to_string())
             .spawn(move || {
-                run_com_thread(s_clone, stop_clone, rec_clone, process_cb);
+                run_com_thread(s_clone, stop_clone, rec_clone, vm_clone, process_cb);
             })
             .expect("spawn asio com thread");
 
@@ -342,6 +352,7 @@ impl AsioEngine {
             shared,
             stop_flag,
             reconnect_flag,
+            vm_running,
             thread: Some(thread),
         }
     }
@@ -352,6 +363,13 @@ impl AsioEngine {
 
     pub fn request_reconnect(&self) {
         self.reconnect_flag.store(true, Ordering::Release);
+    }
+
+    pub fn set_vm_running(&self, running: bool) {
+        let prev = self.vm_running.swap(running, Ordering::AcqRel);
+        if !prev && running {
+            self.reconnect_flag.store(true, Ordering::Release);
+        }
     }
 
     pub fn stop(&mut self) {
@@ -378,6 +396,7 @@ unsafe fn run_session(
     shared: &Arc<AsioSharedState>,
     stop_flag: &Arc<AtomicBool>,
     reconnect_flag: &Arc<AtomicBool>,
+    vm_running: &Arc<AtomicBool>,
     process_cb: &ProcessCallback,
 ) -> Result<(), AsioError> {
     let clsid: GUID = VOICEMEETER_INSERT_CLSID;
@@ -548,11 +567,22 @@ unsafe fn run_session(
     shared.set_error(None);
     shared.connected.store(true, Ordering::Release);
 
+    let mut last_cb = shared.callback_count.load(Ordering::Relaxed);
+    let mut last_cb_at = Instant::now();
+
     while !stop_flag.load(Ordering::Acquire)
         && !reconnect_flag.load(Ordering::Acquire)
         && !reset_requested.load(Ordering::Acquire)
+        && vm_running.load(Ordering::Acquire)
     {
         thread::sleep(Duration::from_millis(25));
+        let cur_cb = shared.callback_count.load(Ordering::Relaxed);
+        if cur_cb != last_cb {
+            last_cb = cur_cb;
+            last_cb_at = Instant::now();
+        } else if last_cb_at.elapsed() >= Duration::from_secs(3) {
+            break;
+        }
     }
 
     shared.connected.store(false, Ordering::Release);
@@ -573,6 +603,7 @@ fn run_com_thread(
     shared: Arc<AsioSharedState>,
     stop_flag: Arc<AtomicBool>,
     reconnect_flag: Arc<AtomicBool>,
+    vm_running: Arc<AtomicBool>,
     process_cb: ProcessCallback,
 ) {
     unsafe {
@@ -585,14 +616,41 @@ fn run_com_thread(
         let task_name: Vec<u16> = "Pro Audio\0".encode_utf16().collect();
         let mut task_idx = 0u32;
         let mmcss_handle = AvSetMmThreadCharacteristicsW(task_name.as_ptr(), &mut task_idx);
+        let mut waited_for_vm = false;
 
         while !stop_flag.load(Ordering::Acquire) {
+            if !vm_running.load(Ordering::Acquire) {
+                shared.connected.store(false, Ordering::Release);
+                shared.cpu_load_pct.store(0.0, Ordering::Relaxed);
+                shared.set_error(Some("Waiting for Voicemeeter".to_string()));
+                waited_for_vm = true;
+                thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+            if waited_for_vm {
+                waited_for_vm = false;
+                for _ in 0..6 {
+                    if stop_flag.load(Ordering::Acquire) || !vm_running.load(Ordering::Acquire) {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(100));
+                }
+                if stop_flag.load(Ordering::Acquire) || !vm_running.load(Ordering::Acquire) {
+                    continue;
+                }
+            }
+
             reconnect_flag.store(false, Ordering::Release);
-            if let Err(err) = run_session(&shared, &stop_flag, &reconnect_flag, &process_cb) {
+            if let Err(err) =
+                run_session(&shared, &stop_flag, &reconnect_flag, &vm_running, &process_cb)
+            {
                 shared.connected.store(false, Ordering::Release);
                 shared.set_error(Some(err.to_string()));
                 for _ in 0..20 {
-                    if stop_flag.load(Ordering::Acquire) || reconnect_flag.load(Ordering::Acquire) {
+                    if stop_flag.load(Ordering::Acquire)
+                        || reconnect_flag.load(Ordering::Acquire)
+                        || !vm_running.load(Ordering::Acquire)
+                    {
                         break;
                     }
                     thread::sleep(Duration::from_millis(100));
