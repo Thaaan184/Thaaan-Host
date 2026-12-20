@@ -6,11 +6,23 @@ use plugin_host::{
     scan_plugins as scan_plugin_dirs, AudioRack, HostConfig, PluginDescriptor, PluginSlotConfig,
 };
 use serde::Serialize;
+use std::ptr;
 use std::sync::Arc;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Manager, State, WindowEvent};
 use vm_bridge::{VmBridge, VmStatusSnapshot};
+use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
+use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+};
+use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
+use winreg::RegKey;
+
+const RUN_KEY_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const RUN_VALUE_NAME: &str = "ThaaanHost";
+const SINGLE_INSTANCE_MUTEX: &str = "Local\\ThaaanHostSingleInstance";
 
 struct AppState {
     rack: Arc<AudioRack>,
@@ -19,6 +31,7 @@ struct AppState {
     vm: Mutex<VmBridge>,
     last_vm: Mutex<VmStatusSnapshot>,
     startup_warnings: Mutex<Vec<String>>,
+    autostart_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
 }
 
 #[derive(Serialize)]
@@ -27,6 +40,65 @@ struct HostStatusPayload {
     vm: VmStatusSnapshot,
     rack: HostConfig,
     warnings: Vec<String>,
+}
+
+fn to_wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn acquire_single_instance_or_focus() -> Option<*mut std::ffi::c_void> {
+    let mutex_name = to_wide(SINGLE_INSTANCE_MUTEX);
+    unsafe {
+        let handle = CreateMutexW(ptr::null(), 1, mutex_name.as_ptr());
+        if handle.is_null() {
+            return None;
+        }
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            let title = to_wide("Thaaan Host");
+            let hwnd = FindWindowW(ptr::null(), title.as_ptr());
+            if !hwnd.is_null() {
+                ShowWindow(hwnd, SW_SHOW);
+                ShowWindow(hwnd, SW_RESTORE);
+                SetForegroundWindow(hwnd);
+            }
+            CloseHandle(handle);
+            return None;
+        }
+        Some(handle)
+    }
+}
+
+fn read_autostart_enabled() -> bool {
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let Ok(key) = hkcu.open_subkey_with_flags(RUN_KEY_PATH, KEY_READ) else {
+        return false;
+    };
+    key.get_value::<String, _>(RUN_VALUE_NAME)
+        .map(|v| !v.trim().is_empty())
+        .unwrap_or(false)
+}
+
+fn write_autostart_enabled(enabled: bool) -> Result<bool, String> {
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let (key, _) = hkcu
+        .create_subkey_with_flags(RUN_KEY_PATH, KEY_READ | KEY_WRITE)
+        .map_err(|e| format!("Gagal membuka registry Run: {e}"))?;
+    if enabled {
+        let exe = std::env::current_exe()
+            .map_err(|e| format!("Gagal membaca path executable: {e}"))?;
+        let cmd = format!("\"{}\" --tray", exe.to_string_lossy());
+        key.set_value(RUN_VALUE_NAME, &cmd)
+            .map_err(|e| format!("Gagal menyimpan autostart: {e}"))?;
+    } else {
+        let _ = key.delete_value(RUN_VALUE_NAME);
+    }
+    Ok(read_autostart_enabled())
+}
+
+fn sync_autostart_check(state: &AppState, enabled: bool) {
+    if let Some(item) = state.autostart_item.lock().as_ref() {
+        let _ = item.set_checked(enabled);
+    }
 }
 
 fn show_main_window(app: &tauri::AppHandle) {
@@ -50,6 +122,18 @@ fn get_status(state: State<'_, AppState>) -> HostStatusPayload {
         rack,
         warnings,
     }
+}
+
+#[tauri::command]
+fn get_autostart() -> bool {
+    read_autostart_enabled()
+}
+
+#[tauri::command]
+fn set_autostart(state: State<'_, AppState>, enabled: bool) -> Result<bool, String> {
+    let actual = write_autostart_enabled(enabled)?;
+    sync_autostart_check(&state, actual);
+    Ok(actual)
 }
 
 #[tauri::command]
@@ -195,7 +279,22 @@ fn shutdown_app(app: &tauri::AppHandle) {
 }
 
 fn main() {
+    let Some(instance_mutex) = acquire_single_instance_or_focus() else {
+        return;
+    };
+
+    let start_in_tray = std::env::args().any(|a| {
+        a.eq_ignore_ascii_case("--tray") || a.eq_ignore_ascii_case("--minimized")
+    });
+
     let rack = Arc::new(AudioRack::new(None, 48_000.0));
+    let rack_on_close = Arc::downgrade(&rack);
+    rack.set_on_editor_closed(Arc::new(move || {
+        if let Some(r) = rack_on_close.upgrade() {
+            let _ = r.save_config();
+        }
+    }));
+
     let mut startup_warnings = Vec::new();
     match rack.load_config_if_exists() {
         Ok(mut w) => startup_warnings.append(&mut w),
@@ -222,6 +321,7 @@ fn main() {
         vm: Mutex::new(VmBridge::default()),
         last_vm: Mutex::new(VmStatusSnapshot::default()),
         startup_warnings: Mutex::new(startup_warnings),
+        autostart_item: Mutex::new(None),
     };
 
     tauri::Builder::default()
@@ -230,9 +330,15 @@ fn main() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
+                let rack_save = window.app_handle().state::<AppState>().rack.clone();
+                let _ = std::thread::Builder::new()
+                    .name("thaaan-hide-save".to_string())
+                    .spawn(move || {
+                        let _ = rack_save.save_config();
+                    });
             }
         })
-        .setup(|app| {
+        .setup(move |app| {
             let item_open = MenuItem::with_id(app, "open", "Open Thaaan Host", true, None::<&str>)?;
             let sep1 = PredefinedMenuItem::separator(app)?;
             let item_s1 =
@@ -241,12 +347,31 @@ fn main() {
                 MenuItem::with_id(app, "toggle_s2", "Toggle Strip 2 Insert", true, None::<&str>)?;
             let item_bypass =
                 MenuItem::with_id(app, "bypass_all", "Bypass All Plugins", true, None::<&str>)?;
+            let item_autostart = CheckMenuItem::with_id(
+                app,
+                "autostart",
+                "Start with Windows (Tray)",
+                true,
+                read_autostart_enabled(),
+                None::<&str>,
+            )?;
             let sep2 = PredefinedMenuItem::separator(app)?;
             let item_quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
 
+            *app.state::<AppState>().autostart_item.lock() = Some(item_autostart.clone());
+
             let menu = Menu::with_items(
                 app,
-                &[&item_open, &sep1, &item_s1, &item_s2, &item_bypass, &sep2, &item_quit],
+                &[
+                    &item_open,
+                    &sep1,
+                    &item_s1,
+                    &item_s2,
+                    &item_bypass,
+                    &item_autostart,
+                    &sep2,
+                    &item_quit,
+                ],
             )?;
 
             let mut builder = TrayIconBuilder::with_id("main-tray")
@@ -269,6 +394,12 @@ fn main() {
                             let cur = state.rack.bypass_all();
                             state.rack.set_bypass_all(!cur);
                         }
+                        "autostart" => {
+                            let next = !read_autostart_enabled();
+                            if let Ok(actual) = write_autostart_enabled(next) {
+                                sync_autostart_check(&state, actual);
+                            }
+                        }
                         "quit" => {
                             shutdown_app(app);
                             app.exit(0);
@@ -276,15 +407,19 @@ fn main() {
                         _ => {}
                     }
                 })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
+                .on_tray_icon_event(|tray, event| match event {
+                    TrayIconEvent::Click {
                         button: MouseButton::Left,
                         button_state: MouseButtonState::Up,
                         ..
-                    } = event
-                    {
+                    }
+                    | TrayIconEvent::DoubleClick {
+                        button: MouseButton::Left,
+                        ..
+                    } => {
                         show_main_window(tray.app_handle());
                     }
+                    _ => {}
                 });
 
             if let Some(icon) = app.default_window_icon() {
@@ -295,10 +430,16 @@ fn main() {
                 builder = builder.icon(fallback);
             }
             builder.build(app)?;
+
+            if !start_in_tray {
+                show_main_window(app.handle());
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             get_status,
+            get_autostart,
+            set_autostart,
             scan_plugins,
             add_plugin,
             remove_plugin,
@@ -314,4 +455,8 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("failed to run Thaaan Host");
+
+    unsafe {
+        CloseHandle(instance_mutex);
+    }
 }

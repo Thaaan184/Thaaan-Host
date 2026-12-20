@@ -17,4 +17,10 @@ vm-bridge = { path = "../crates/vm-bridge" }
 parking_lot = "0.12"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+winreg = "0.56"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
 tauri = { version = "2", features = ["tray-icon", "image-png", "custom-protocol"] }

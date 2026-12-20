@@ -88,8 +88,12 @@ impl AudioRack {
             custom_scan_dirs: Mutex::new(HostConfig::default().custom_scan_dirs),
             sample_rate: Mutex::new(sample_rate.max(8_000.0)),
             config_path: config_path.unwrap_or_else(default_config_path),
-            editors: EditorWindowManager::new(),
+            editors: EditorWindowManager::new(None),
         }
+    }
+
+    pub fn set_on_editor_closed(&self, cb: crate::editor_window::OnEditorClosedCallback) {
+        self.editors.set_on_closed(cb);
     }
 
     pub fn config_path(&self) -> &Path {
@@ -128,7 +132,8 @@ impl AudioRack {
             )));
         }
         let sr = *self.sample_rate.lock();
-        let mut instance = instantiate_plugin(desc.format, &desc.path, sr, 512)?;
+        let mut instance =
+            instantiate_plugin(desc.format, &desc.path, sr, MAX_PROCESS_FRAMES)?;
         if let Some(st) = saved_state {
             let _ = instance.load_state(st);
         }
@@ -289,6 +294,9 @@ impl AudioRack {
 
         for slot in &strip.slots {
             if slot.bypassed.load(Ordering::Acquire) {
+                if let Some(mut plugin) = slot.plugin.try_lock() {
+                    plugin.flush_pending_params();
+                }
                 continue;
             }
             let Some(mut plugin) = slot.plugin.try_lock() else {
@@ -440,7 +448,12 @@ impl AudioRack {
                         .and_then(|s| B64.decode(s).ok()),
                     params: slot_cfg.params.clone(),
                 };
-                match instantiate_plugin(slot_cfg.format, &slot_cfg.path, sr, 512) {
+                match instantiate_plugin(
+                    slot_cfg.format,
+                    &slot_cfg.path,
+                    sr,
+                    MAX_PROCESS_FRAMES,
+                ) {
                     Ok(mut instance) => {
                         let _ = instance.load_state(&state);
                         let slot = Arc::new(LoadedSlot {

@@ -107,4 +107,70 @@ mod tests {
             "rnnoise_stereo.dll not found in scan: {found:?}"
         );
     }
+
+    #[test]
+    fn vst3_perform_edit_reaches_thaaan_amp_and_changes_audio_and_state() {
+        let amp_path =
+            r"C:\Program Files\Common Files\VST3\ThaaanAmp.vst3\Contents\x86_64-win\ThaaanAmp.vst3";
+        let mut amp = vst3::Vst3Plugin::load(amp_path, 48_000.0, 4096).unwrap();
+
+        let id_ch = amp.debug_find_param_id("Amp Channel").expect("Amp Channel param");
+        let id_od_bp = amp
+            .debug_find_param_id("Overdrive Bypass")
+            .expect("Overdrive Bypass param");
+        let id_rev = amp.debug_find_param_id("Reverb Mix").expect("Reverb Mix param");
+        let id_gain = amp.debug_find_param_id("Amp Gain").expect("Amp Gain param");
+
+        let frames = 512;
+        let in_sig: Vec<f32> = (0..frames)
+            .map(|i| 0.22 * (2.0 * std::f32::consts::PI * 196.0 * (i as f32) / 48_000.0).sin())
+            .collect();
+        let mut clean_l = vec![0.0f32; frames];
+        let mut clean_r = vec![0.0f32; frames];
+        for _ in 0..4 {
+            amp.process_stereo(&in_sig, &in_sig, &mut clean_l, &mut clean_r);
+        }
+
+        // Simulate user clicking Metal channel, OD ON, Reverb Mix 85%, Gain 95% via VST3 GUI handler
+        amp.debug_simulate_perform_edit(id_ch, 1.0); // Metal (3/3)
+        amp.debug_simulate_perform_edit(id_od_bp, 0.0); // OD ON (not bypassed)
+        amp.debug_simulate_perform_edit(id_rev, 0.85);
+        amp.debug_simulate_perform_edit(id_gain, 0.95);
+
+        let mut metal_l = vec![0.0f32; frames];
+        let mut metal_r = vec![0.0f32; frames];
+        for _ in 0..6 {
+            amp.process_stereo(&in_sig, &in_sig, &mut metal_l, &mut metal_r);
+        }
+
+        assert!(
+            amp.debug_get_param_normalized(id_ch) > 0.9,
+            "Amp Channel did not update: {}",
+            amp.debug_get_param_normalized(id_ch)
+        );
+        assert!(
+            amp.debug_get_param_normalized(id_od_bp) < 0.1,
+            "Overdrive Bypass did not turn off: {}",
+            amp.debug_get_param_normalized(id_od_bp)
+        );
+        assert!(
+            (amp.debug_get_param_normalized(id_rev) - 0.85).abs() < 0.02,
+            "Reverb Mix did not update: {}",
+            amp.debug_get_param_normalized(id_rev)
+        );
+
+        let diff: f32 = clean_l
+            .iter()
+            .zip(metal_l.iter())
+            .map(|(a, b)| (a - b).abs())
+            .sum::<f32>()
+            / frames as f32;
+        assert!(diff > 0.01, "Audio output did not change after param edits: diff={diff}");
+
+        let state = amp.save_state().unwrap();
+        let json_bytes = state.state_bytes.expect("VST3 state bytes");
+        let json_str = String::from_utf8_lossy(&json_bytes);
+        assert!(json_str.contains("\"amp_channel\":{\"i32\":3}"), "state={json_str}");
+        assert!(json_str.contains("\"od_bypass\":{\"bool\":false}"), "state={json_str}");
+    }
 }

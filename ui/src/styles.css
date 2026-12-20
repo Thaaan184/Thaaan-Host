@@ -231,6 +231,12 @@ body {
   color: #ffb8ba;
 }
 
+.btn-amber-toggle[aria-pressed="true"] {
+  background: var(--accent-amber-dim);
+  border-color: var(--accent-amber);
+  color: #ffd5a1;
+}
+
 /* Toast / Error Banner */
 .toast-bar {
   padding: 6px 14px;

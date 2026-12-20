@@ -132,6 +132,9 @@ pub trait HostedPlugin: Send {
         out_r: &mut [f32],
     );
 
+    /// Delivers any queued GUI parameter edits when audio is bypassed or before saving state.
+    fn flush_pending_params(&mut self) {}
+
     fn save_state(&mut self) -> Result<SavedPluginState, PluginError>;
     fn load_state(&mut self, state: &SavedPluginState) -> Result<(), PluginError>;
 

@@ -11,6 +11,7 @@ use std::ffi::{c_char, c_void};
 use std::path::Path;
 use std::ptr;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
 use windows_sys::Win32::Foundation::HWND;
 
 const K_RESULT_OK: i32 = 0;
@@ -54,6 +55,14 @@ const IID_IHOSTAPPLICATION: [u8; 16] = vst_iid(0x58E5_95CC, 0xDB2D_4969, 0x8B6A_
 const IID_ICOMPONENTHANDLER: [u8; 16] =
     vst_iid(0x93A0_BEA3, 0x0BD0_45DB, 0x8E89_0B0C, 0xC1E4_6AC6);
 const IID_IBSTREAM: [u8; 16] = vst_iid(0xC3BF_6EA2, 0x3099_4752, 0x9B6B_F990, 0x1EE3_3E9B);
+const IID_IPARAMVALUEQUEUE: [u8; 16] =
+    vst_iid(0x0126_3A18, 0xED07_4F6F, 0x98C9_D356, 0x4686_F9BA);
+const IID_IPARAMETERCHANGES: [u8; 16] =
+    vst_iid(0xA477_9663, 0x0BB6_4A56, 0xB443_84A8, 0x466F_EB9D);
+
+const MAX_PARAM_CHANGES: usize = 64;
+
+type PendingParamEdits = Arc<Mutex<Vec<(u32, f64)>>>;
 
 #[repr(C)]
 struct PFactoryInfo {
@@ -237,6 +246,7 @@ static HOST_APP_VTBL: HostApplicationVtbl = HostApplicationVtbl {
 struct ComponentHandler {
     vtbl: *const ComponentHandlerVtbl,
     refs: AtomicU32,
+    pending: PendingParamEdits,
 }
 
 #[repr(C)]
@@ -290,7 +300,14 @@ unsafe extern "system" fn ch_release(this: *mut c_void) -> u32 {
 unsafe extern "system" fn ch_begin_edit(_this: *mut c_void, _id: u32) -> i32 {
     K_RESULT_OK
 }
-unsafe extern "system" fn ch_perform_edit(_this: *mut c_void, _id: u32, _val: f64) -> i32 {
+unsafe extern "system" fn ch_perform_edit(this: *mut c_void, id: u32, val: f64) -> i32 {
+    let handler = &*(this as *mut ComponentHandler);
+    let mut queue = handler.pending.lock();
+    if let Some(entry) = queue.iter_mut().find(|(pid, _)| *pid == id) {
+        entry.1 = val;
+    } else {
+        queue.push((id, val));
+    }
     K_RESULT_OK
 }
 unsafe extern "system" fn ch_end_edit(_this: *mut c_void, _id: u32) -> i32 {
@@ -298,6 +315,185 @@ unsafe extern "system" fn ch_end_edit(_this: *mut c_void, _id: u32) -> i32 {
 }
 unsafe extern "system" fn ch_restart(_this: *mut c_void, _flags: i32) -> i32 {
     K_RESULT_OK
+}
+
+// --- Pre-allocated IParameterChanges / IParamValueQueue (zero heap alloc in process) ---
+
+#[repr(C)]
+struct HostParamValueQueue {
+    vtbl: *const IParamValueQueueVtbl,
+    param_id: u32,
+    value: f64,
+}
+
+#[repr(C)]
+struct IParamValueQueueVtbl {
+    query_interface: unsafe extern "system" fn(*mut c_void, *const u8, *mut *mut c_void) -> i32,
+    add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
+    release: unsafe extern "system" fn(*mut c_void) -> u32,
+    get_parameter_id: unsafe extern "system" fn(*mut c_void) -> u32,
+    get_point_count: unsafe extern "system" fn(*mut c_void) -> i32,
+    get_point: unsafe extern "system" fn(*mut c_void, i32, *mut i32, *mut f64) -> i32,
+    add_point: unsafe extern "system" fn(*mut c_void, i32, f64, *mut i32) -> i32,
+}
+
+unsafe extern "system" fn pvq_qi(
+    this: *mut c_void,
+    iid: *const u8,
+    out: *mut *mut c_void,
+) -> i32 {
+    if iid.is_null() || out.is_null() {
+        return E_NOINTERFACE;
+    }
+    let id = std::slice::from_raw_parts(iid, 16);
+    if id == IID_IUNKNOWN || id == IID_IPARAMVALUEQUEUE {
+        *out = this;
+        K_RESULT_OK
+    } else {
+        *out = ptr::null_mut();
+        E_NOINTERFACE
+    }
+}
+unsafe extern "system" fn pvq_add_ref(_this: *mut c_void) -> u32 {
+    1
+}
+unsafe extern "system" fn pvq_release(_this: *mut c_void) -> u32 {
+    1
+}
+unsafe extern "system" fn pvq_get_param_id(this: *mut c_void) -> u32 {
+    (*(this as *mut HostParamValueQueue)).param_id
+}
+unsafe extern "system" fn pvq_get_point_count(_this: *mut c_void) -> i32 {
+    1
+}
+unsafe extern "system" fn pvq_get_point(
+    this: *mut c_void,
+    index: i32,
+    sample_offset: *mut i32,
+    value: *mut f64,
+) -> i32 {
+    if index != 0 || sample_offset.is_null() || value.is_null() {
+        return 1;
+    }
+    let q = &*(this as *mut HostParamValueQueue);
+    *sample_offset = 0;
+    *value = q.value;
+    K_RESULT_OK
+}
+unsafe extern "system" fn pvq_add_point(
+    _this: *mut c_void,
+    _sample_offset: i32,
+    _value: f64,
+    _index: *mut i32,
+) -> i32 {
+    1
+}
+
+static PARAM_VALUE_QUEUE_VTBL: IParamValueQueueVtbl = IParamValueQueueVtbl {
+    query_interface: pvq_qi,
+    add_ref: pvq_add_ref,
+    release: pvq_release,
+    get_parameter_id: pvq_get_param_id,
+    get_point_count: pvq_get_point_count,
+    get_point: pvq_get_point,
+    add_point: pvq_add_point,
+};
+
+#[repr(C)]
+struct HostParameterChanges {
+    vtbl: *const IParameterChangesVtbl,
+    count: usize,
+    queues: [HostParamValueQueue; MAX_PARAM_CHANGES],
+}
+
+#[repr(C)]
+struct IParameterChangesVtbl {
+    query_interface: unsafe extern "system" fn(*mut c_void, *const u8, *mut *mut c_void) -> i32,
+    add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
+    release: unsafe extern "system" fn(*mut c_void) -> u32,
+    get_parameter_count: unsafe extern "system" fn(*mut c_void) -> i32,
+    get_parameter_data: unsafe extern "system" fn(*mut c_void, i32) -> *mut c_void,
+    add_parameter_data: unsafe extern "system" fn(*mut c_void, *const u32, *mut i32) -> *mut c_void,
+}
+
+unsafe extern "system" fn pc_qi(
+    this: *mut c_void,
+    iid: *const u8,
+    out: *mut *mut c_void,
+) -> i32 {
+    if iid.is_null() || out.is_null() {
+        return E_NOINTERFACE;
+    }
+    let id = std::slice::from_raw_parts(iid, 16);
+    if id == IID_IUNKNOWN || id == IID_IPARAMETERCHANGES {
+        *out = this;
+        K_RESULT_OK
+    } else {
+        *out = ptr::null_mut();
+        E_NOINTERFACE
+    }
+}
+unsafe extern "system" fn pc_add_ref(_this: *mut c_void) -> u32 {
+    1
+}
+unsafe extern "system" fn pc_release(_this: *mut c_void) -> u32 {
+    1
+}
+unsafe extern "system" fn pc_get_count(this: *mut c_void) -> i32 {
+    (*(this as *mut HostParameterChanges)).count as i32
+}
+unsafe extern "system" fn pc_get_data(this: *mut c_void, index: i32) -> *mut c_void {
+    let pc = &mut *(this as *mut HostParameterChanges);
+    if index >= 0 && (index as usize) < pc.count {
+        &mut pc.queues[index as usize] as *mut HostParamValueQueue as *mut c_void
+    } else {
+        ptr::null_mut()
+    }
+}
+unsafe extern "system" fn pc_add_data(
+    _this: *mut c_void,
+    _id: *const u32,
+    _index: *mut i32,
+) -> *mut c_void {
+    ptr::null_mut()
+}
+
+static PARAM_CHANGES_VTBL: IParameterChangesVtbl = IParameterChangesVtbl {
+    query_interface: pc_qi,
+    add_ref: pc_add_ref,
+    release: pc_release,
+    get_parameter_count: pc_get_count,
+    get_parameter_data: pc_get_data,
+    add_parameter_data: pc_add_data,
+};
+
+impl HostParameterChanges {
+    fn new_boxed() -> Box<Self> {
+        let queues = std::array::from_fn(|_| HostParamValueQueue {
+            vtbl: &PARAM_VALUE_QUEUE_VTBL,
+            param_id: 0,
+            value: 0.0,
+        });
+        Box::new(Self {
+            vtbl: &PARAM_CHANGES_VTBL,
+            count: 0,
+            queues,
+        })
+    }
+
+    fn drain_from(&mut self, pending: &PendingParamEdits) -> usize {
+        self.count = 0;
+        let Some(mut queue) = pending.try_lock() else {
+            return 0;
+        };
+        let n = queue.len().min(MAX_PARAM_CHANGES);
+        for (i, (id, val)) in queue.drain(..n).enumerate() {
+            self.queues[i].param_id = id;
+            self.queues[i].value = val;
+        }
+        self.count = n;
+        n
+    }
 }
 
 static COMP_HANDLER_VTBL: ComponentHandlerVtbl = ComponentHandlerVtbl {
@@ -499,6 +695,8 @@ pub struct Vst3Plugin {
     view: *mut c_void,
     host_app: Box<HostApplication>,
     comp_handler: Box<ComponentHandler>,
+    pending_edits: PendingParamEdits,
+    param_changes: Box<HostParameterChanges>,
     lib: Library,
     name: String,
     vendor: String,
@@ -600,6 +798,7 @@ impl Vst3Plugin {
                 )));
             }
 
+            let pending_edits: PendingParamEdits = Arc::new(Mutex::new(Vec::with_capacity(MAX_PARAM_CHANGES)));
             let mut host_app = Box::new(HostApplication {
                 vtbl: &HOST_APP_VTBL,
                 refs: AtomicU32::new(1),
@@ -607,6 +806,7 @@ impl Vst3Plugin {
             let mut comp_handler = Box::new(ComponentHandler {
                 vtbl: &COMP_HANDLER_VTBL,
                 refs: AtomicU32::new(1),
+                pending: pending_edits.clone(),
             });
 
             let comp_init: unsafe extern "system" fn(*mut c_void, *mut c_void) -> i32 =
@@ -705,6 +905,8 @@ impl Vst3Plugin {
                 view: ptr::null_mut(),
                 host_app,
                 comp_handler,
+                pending_edits,
+                param_changes: HostParameterChanges::new_boxed(),
                 lib,
                 name,
                 vendor,
@@ -812,6 +1014,12 @@ impl HostedPlugin for Vst3Plugin {
             silence_flags: 0,
             channel_buffers_32: self.out_ptrs.as_mut_ptr(),
         };
+        let param_count = self.param_changes.drain_from(&self.pending_edits);
+        let input_param_ptr = if param_count > 0 {
+            self.param_changes.as_mut() as *mut HostParameterChanges as *mut c_void
+        } else {
+            ptr::null_mut()
+        };
         let mut data = ProcessData {
             process_mode: K_REALTIME,
             symbolic_sample_size: K_SAMPLE_32,
@@ -828,7 +1036,7 @@ impl HostedPlugin for Vst3Plugin {
             } else {
                 ptr::null_mut()
             },
-            input_parameter_changes: ptr::null_mut(),
+            input_parameter_changes: input_param_ptr,
             output_parameter_changes: ptr::null_mut(),
             input_events: ptr::null_mut(),
             output_events: ptr::null_mut(),
@@ -850,7 +1058,35 @@ impl HostedPlugin for Vst3Plugin {
         }
     }
 
+    fn flush_pending_params(&mut self) {
+        let count = self.param_changes.drain_from(&self.pending_edits);
+        if count == 0 {
+            return;
+        }
+        let mut data = ProcessData {
+            process_mode: K_REALTIME,
+            symbolic_sample_size: K_SAMPLE_32,
+            num_samples: 0,
+            num_inputs: 0,
+            num_outputs: 0,
+            inputs: ptr::null_mut(),
+            outputs: ptr::null_mut(),
+            input_parameter_changes: self.param_changes.as_mut() as *mut HostParameterChanges
+                as *mut c_void,
+            output_parameter_changes: ptr::null_mut(),
+            input_events: ptr::null_mut(),
+            output_events: ptr::null_mut(),
+            process_context: ptr::null_mut(),
+        };
+        unsafe {
+            let process_fn: unsafe extern "system" fn(*mut c_void, *mut ProcessData) -> i32 =
+                vtbl_fn(self.processor, 9);
+            let _ = process_fn(self.processor, &mut data);
+        }
+    }
+
     fn save_state(&mut self) -> Result<SavedPluginState, PluginError> {
+        self.flush_pending_params();
         unsafe {
             let mut comp_stream = make_memory_stream(Vec::new());
             let get_state: unsafe extern "system" fn(*mut c_void, *mut c_void) -> i32 =
@@ -1035,6 +1271,59 @@ impl Drop for Vst3Plugin {
             }
             // Keep host_app and comp_handler dropped automatically after plugin COM teardown.
             let _ = (&self.host_app, &self.comp_handler);
+        }
+    }
+}
+
+#[cfg(test)]
+impl Vst3Plugin {
+    pub(crate) fn debug_find_param_id(&self, title_needle: &str) -> Option<u32> {
+        #[repr(C)]
+        struct ParameterInfo {
+            id: u32,
+            title: [u16; 128],
+            short_title: [u16; 128],
+            units: [u16; 128],
+            step_count: i32,
+            default_normalized_value: f64,
+            unit_id: i32,
+            flags: i32,
+        }
+        unsafe {
+            let get_count: unsafe extern "system" fn(*mut c_void) -> i32 =
+                vtbl_fn(self.controller, 8);
+            let get_info: unsafe extern "system" fn(*mut c_void, i32, *mut ParameterInfo) -> i32 =
+                vtbl_fn(self.controller, 9);
+            let count = get_count(self.controller);
+            for i in 0..count {
+                let mut info = std::mem::zeroed::<ParameterInfo>();
+                if get_info(self.controller, i, &mut info) == K_RESULT_OK {
+                    let end = info.title.iter().position(|&c| c == 0).unwrap_or(128);
+                    let title = String::from_utf16_lossy(&info.title[..end]);
+                    if title == title_needle {
+                        return Some(info.id);
+                    }
+                }
+            }
+            None
+        }
+    }
+
+    pub(crate) fn debug_get_param_normalized(&self, id: u32) -> f64 {
+        unsafe {
+            let get_norm: unsafe extern "system" fn(*mut c_void, u32) -> f64 =
+                vtbl_fn(self.controller, 14);
+            get_norm(self.controller, id)
+        }
+    }
+
+    pub(crate) fn debug_simulate_perform_edit(&mut self, id: u32, normalized: f64) {
+        unsafe {
+            ch_perform_edit(
+                self.comp_handler.as_mut() as *mut ComponentHandler as *mut c_void,
+                id,
+                normalized,
+            );
         }
     }
 }

@@ -32,6 +32,7 @@ const elAsioText = document.getElementById("asio-text") as HTMLElement;
 const elAsioMetrics = document.getElementById("asio-metrics") as HTMLElement;
 const elVmBadge = document.getElementById("vm-badge") as HTMLElement;
 const elVmText = document.getElementById("vm-text") as HTMLElement;
+const elBtnAutostart = document.getElementById("btn-autostart") as HTMLButtonElement;
 const elBtnScan = document.getElementById("btn-scan") as HTMLButtonElement;
 const elBtnBypassAll = document.getElementById("btn-bypass-all") as HTMLButtonElement;
 const elToast = document.getElementById("toast-bar") as HTMLElement;
@@ -611,6 +612,32 @@ async function runScan() {
   }
 }
 
+async function syncAutostartUi() {
+  try {
+    const enabled = await invoke<boolean>("get_autostart");
+    elBtnAutostart.setAttribute("aria-pressed", String(enabled));
+  } catch {
+    // Ignore read errors on startup
+  }
+}
+
+elBtnAutostart.addEventListener("click", async () => {
+  const next = elBtnAutostart.getAttribute("aria-pressed") !== "true";
+  try {
+    const actual = await invoke<boolean>("set_autostart", { enabled: next });
+    elBtnAutostart.setAttribute("aria-pressed", String(actual));
+    showToast(
+      actual
+        ? "Auto-start di system tray aktif saat Windows mulai"
+        : "Auto-start di system tray dimatikan",
+      "ok",
+      2600
+    );
+  } catch (err) {
+    showToast(`Gagal mengubah Auto-Tray: ${String(err)}`, "error");
+  }
+});
+
 elBtnScan.addEventListener("click", () => {
   void runScan();
 });
@@ -655,12 +682,16 @@ elDirInput.addEventListener("keydown", (e) => {
 
 // Boot sequence
 window.addEventListener("DOMContentLoaded", () => {
+  void syncAutostartUi();
   void pollStatus().then(() => {
     if (latestStatus && latestStatus.warnings.length > 0) {
       showToast(latestStatus.warnings.join(" | "), "error", 7000);
     }
     void runScan();
   });
+  window.setInterval(() => {
+    void syncAutostartUi();
+  }, 5000);
   window.setInterval(() => {
     void pollStatus();
   }, 50);

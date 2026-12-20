@@ -10,6 +10,9 @@ use std::thread::{self, JoinHandle};
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use windows_sys::Win32::Graphics::Gdi::CreateSolidBrush;
+use windows_sys::Win32::System::Com::{
+    CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
+};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
@@ -109,29 +112,34 @@ fn ensure_class_registered() -> Vec<u16> {
     class_name
 }
 
+pub type OnEditorClosedCallback = Arc<dyn Fn() + Send + Sync>;
+
 pub struct EditorWindowManager {
     tx: Sender<EditorCmd>,
     thread_id: u32,
+    on_closed: Arc<Mutex<Option<OnEditorClosedCallback>>>,
     join: Option<JoinHandle<()>>,
 }
 
 impl Default for EditorWindowManager {
     fn default() -> Self {
-        Self::new()
+        Self::new(None)
     }
 }
 
 impl EditorWindowManager {
-    pub fn new() -> Self {
+    pub fn new(on_closed: Option<OnEditorClosedCallback>) -> Self {
         let (tx, rx) = mpsc::channel::<EditorCmd>();
         let (tid_tx, tid_rx) = mpsc::channel::<u32>();
+        let on_closed_slot = Arc::new(Mutex::new(on_closed));
+        let slot_for_thread = on_closed_slot.clone();
 
         let join = thread::Builder::new()
             .name("thaaan-editor-gui".to_string())
             .spawn(move || unsafe {
                 let tid = windows_sys::Win32::System::Threading::GetCurrentThreadId();
                 let _ = tid_tx.send(tid);
-                run_gui_loop(rx);
+                run_gui_loop(rx, slot_for_thread);
             })
             .expect("spawn editor gui thread");
 
@@ -139,8 +147,13 @@ impl EditorWindowManager {
         Self {
             tx,
             thread_id,
+            on_closed: on_closed_slot,
             join: Some(join),
         }
+    }
+
+    pub fn set_on_closed(&self, cb: OnEditorClosedCallback) {
+        *self.on_closed.lock() = Some(cb);
     }
 
     pub fn open_editor(
@@ -209,7 +222,11 @@ unsafe fn close_window_entry(windows: &mut HashMap<String, OpenWindow>, slot_id:
     }
 }
 
-unsafe fn run_gui_loop(rx: mpsc::Receiver<EditorCmd>) {
+unsafe fn run_gui_loop(
+    rx: mpsc::Receiver<EditorCmd>,
+    on_closed: Arc<Mutex<Option<OnEditorClosedCallback>>>,
+) {
+    let com_hr = CoInitializeEx(ptr::null_mut(), COINIT_APARTMENTTHREADED as u32);
     let class_name = ensure_class_registered();
     let hinst = GetModuleHandleW(ptr::null());
     let mut windows: HashMap<String, OpenWindow> = HashMap::new();
@@ -340,8 +357,16 @@ unsafe fn run_gui_loop(rx: mpsc::Receiver<EditorCmd>) {
         }
 
         let to_close: Vec<String> = CLOSE_QUEUE.with(|q| q.borrow_mut().drain(..).collect());
+        let closed_any = !to_close.is_empty();
         for k in to_close {
             close_window_entry(&mut windows, &k);
+        }
+        if closed_any {
+            if let Some(cb) = on_closed.lock().clone() {
+                let _ = thread::Builder::new()
+                    .name("thaaan-save-state".to_string())
+                    .spawn(move || cb());
+            }
         }
 
         let to_idle: Vec<String> = IDLE_TICK.with(|q| q.borrow_mut().drain(..).collect());
@@ -354,5 +379,8 @@ unsafe fn run_gui_loop(rx: mpsc::Receiver<EditorCmd>) {
         if running {
             std::thread::sleep(std::time::Duration::from_millis(12));
         }
+    }
+    if com_hr >= 0 {
+        CoUninitialize();
     }
 }

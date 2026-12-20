@@ -3051,6 +3051,8 @@ dependencies = [
  "tauri",
  "tauri-build",
  "vm-bridge",
+ "windows-sys 0.59.0",
+ "winreg",
 ]
 
 [[package]]
