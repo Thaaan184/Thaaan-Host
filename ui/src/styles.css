@@ -86,8 +86,8 @@ body {
 }
 
 .app-shell {
-  display: grid;
-  grid-template-rows: 48px auto 1fr auto;
+  display: flex;
+  flex-direction: column;
   height: 100vh;
   width: 100vw;
   background: var(--bg-canvas);
@@ -95,6 +95,7 @@ body {
 
 /* Topbar */
 .topbar {
+  flex: 0 0 48px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -253,6 +254,7 @@ body {
 
 /* 3-Strip Grid */
 .strips-grid {
+  flex: 1 1 auto;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
@@ -577,6 +579,7 @@ body {
 
 /* Bottom bar */
 .bottom-bar {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
