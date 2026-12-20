@@ -1,0 +1,358 @@
+//! Dedicated Win32 GUI message-pump thread hosting dark-framed plugin editor windows.
+
+use crate::types::{HostedPlugin, PluginError};
+use parking_lot::Mutex;
+use std::collections::HashMap;
+use std::ptr;
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Once};
+use std::thread::{self, JoinHandle};
+use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+use windows_sys::Win32::Graphics::Gdi::CreateSolidBrush;
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
+    KillTimer, PeekMessageW, PostThreadMessageW, RegisterClassExW, SetForegroundWindow, SetTimer,
+    ShowWindow, TranslateMessage, CW_USEDEFAULT, MSG, PM_REMOVE, SW_SHOW, WM_APP, WM_CLOSE,
+    WM_TIMER, WNDCLASSEXW, WS_CAPTION, WS_CLIPCHILDREN, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+    WS_VISIBLE,
+};
+
+const WM_HOST_CMD: u32 = WM_APP + 42;
+const TIMER_IDLE_ID: usize = 1;
+const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+
+enum EditorCmd {
+    Open {
+        slot_id: String,
+        title: String,
+        plugin: Arc<Mutex<Box<dyn HostedPlugin>>>,
+        reply: Sender<Result<(), PluginError>>,
+    },
+    Close {
+        slot_id: String,
+        reply: Sender<()>,
+    },
+    Shutdown,
+}
+
+struct OpenWindow {
+    hwnd: HWND,
+    plugin: Arc<Mutex<Box<dyn HostedPlugin>>>,
+}
+
+static REGISTER_ONCE: Once = Once::new();
+thread_local! {
+    static OPEN_WINDOWS: std::cell::RefCell<HashMap<isize, String>> =
+        std::cell::RefCell::new(HashMap::new());
+    static CLOSE_QUEUE: std::cell::RefCell<Vec<String>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    static IDLE_TICK: std::cell::RefCell<Vec<String>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn to_wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+unsafe extern "system" fn editor_wndproc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_CLOSE => {
+            OPEN_WINDOWS.with(|map| {
+                if let Some(slot_id) = map.borrow().get(&(hwnd as isize)).cloned() {
+                    CLOSE_QUEUE.with(|q| q.borrow_mut().push(slot_id));
+                }
+            });
+            0
+        }
+        WM_TIMER if wparam == TIMER_IDLE_ID => {
+            OPEN_WINDOWS.with(|map| {
+                if let Some(slot_id) = map.borrow().get(&(hwnd as isize)).cloned() {
+                    IDLE_TICK.with(|q| q.borrow_mut().push(slot_id));
+                }
+            });
+            0
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+fn ensure_class_registered() -> Vec<u16> {
+    let class_name = to_wide("ThaaanHostPluginEditor");
+    REGISTER_ONCE.call_once(|| unsafe {
+        let hinst = GetModuleHandleW(ptr::null());
+        // Industrial Hardware Rack #141517 in COLORREF (0x00BBGGRR)
+        let bg_color: COLORREF = 0x0017_1514;
+        let brush = CreateSolidBrush(bg_color);
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            style: 0,
+            lpfnWndProc: Some(editor_wndproc),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: hinst,
+            hIcon: ptr::null_mut(),
+            hCursor: ptr::null_mut(),
+            hbrBackground: brush,
+            lpszMenuName: ptr::null(),
+            lpszClassName: class_name.as_ptr(),
+            hIconSm: ptr::null_mut(),
+        };
+        RegisterClassExW(&wc);
+    });
+    class_name
+}
+
+pub struct EditorWindowManager {
+    tx: Sender<EditorCmd>,
+    thread_id: u32,
+    join: Option<JoinHandle<()>>,
+}
+
+impl Default for EditorWindowManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl EditorWindowManager {
+    pub fn new() -> Self {
+        let (tx, rx) = mpsc::channel::<EditorCmd>();
+        let (tid_tx, tid_rx) = mpsc::channel::<u32>();
+
+        let join = thread::Builder::new()
+            .name("thaaan-editor-gui".to_string())
+            .spawn(move || unsafe {
+                let tid = windows_sys::Win32::System::Threading::GetCurrentThreadId();
+                let _ = tid_tx.send(tid);
+                run_gui_loop(rx);
+            })
+            .expect("spawn editor gui thread");
+
+        let thread_id = tid_rx.recv().unwrap_or(0);
+        Self {
+            tx,
+            thread_id,
+            join: Some(join),
+        }
+    }
+
+    pub fn open_editor(
+        &self,
+        slot_id: String,
+        title: String,
+        plugin: Arc<Mutex<Box<dyn HostedPlugin>>>,
+    ) -> Result<(), PluginError> {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        self.tx
+            .send(EditorCmd::Open {
+                slot_id,
+                title,
+                plugin,
+                reply: reply_tx,
+            })
+            .map_err(|_| PluginError::InitFailed("Editor thread berhenti".to_string()))?;
+        unsafe {
+            PostThreadMessageW(self.thread_id, WM_HOST_CMD, 0, 0);
+        }
+        reply_rx
+            .recv()
+            .unwrap_or_else(|_| Err(PluginError::InitFailed("Editor tidak merespons".to_string())))
+    }
+
+    pub fn close_editor(&self, slot_id: &str) {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        if self
+            .tx
+            .send(EditorCmd::Close {
+                slot_id: slot_id.to_string(),
+                reply: reply_tx,
+            })
+            .is_ok()
+        {
+            unsafe {
+                PostThreadMessageW(self.thread_id, WM_HOST_CMD, 0, 0);
+            }
+            let _ = reply_rx.recv();
+        }
+    }
+}
+
+impl Drop for EditorWindowManager {
+    fn drop(&mut self) {
+        let _ = self.tx.send(EditorCmd::Shutdown);
+        unsafe {
+            if self.thread_id != 0 {
+                PostThreadMessageW(self.thread_id, WM_HOST_CMD, 0, 0);
+            }
+        }
+        if let Some(j) = self.join.take() {
+            let _ = j.join();
+        }
+    }
+}
+
+unsafe fn close_window_entry(windows: &mut HashMap<String, OpenWindow>, slot_id: &str) {
+    if let Some(entry) = windows.remove(slot_id) {
+        KillTimer(entry.hwnd, TIMER_IDLE_ID);
+        OPEN_WINDOWS.with(|m| {
+            m.borrow_mut().remove(&(entry.hwnd as isize));
+        });
+        entry.plugin.lock().close_editor();
+        DestroyWindow(entry.hwnd);
+    }
+}
+
+unsafe fn run_gui_loop(rx: mpsc::Receiver<EditorCmd>) {
+    let class_name = ensure_class_registered();
+    let hinst = GetModuleHandleW(ptr::null());
+    let mut windows: HashMap<String, OpenWindow> = HashMap::new();
+    let mut msg: MSG = std::mem::zeroed();
+    let mut running = true;
+
+    while running {
+        while let Ok(cmd) = rx.try_recv() {
+            match cmd {
+                EditorCmd::Open {
+                    slot_id,
+                    title,
+                    plugin,
+                    reply,
+                } => {
+                    if let Some(existing) = windows.get(&slot_id) {
+                        ShowWindow(existing.hwnd, SW_SHOW);
+                        SetForegroundWindow(existing.hwnd);
+                        let _ = reply.send(Ok(()));
+                        continue;
+                    }
+
+                    let res = (|| -> Result<(), PluginError> {
+                        let (mut w, mut h) = {
+                            let mut p = plugin.lock();
+                            if !p.has_editor() {
+                                return Err(PluginError::NoEditor);
+                            }
+                            p.editor_size().unwrap_or((640, 420))
+                        };
+                        w = w.clamp(160, 1920);
+                        h = h.clamp(100, 1200);
+
+                        let style =
+                            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+                        let mut rc = RECT {
+                            left: 0,
+                            top: 0,
+                            right: w,
+                            bottom: h,
+                        };
+                        AdjustWindowRectEx(&mut rc, style, 0, 0);
+                        let title_w = to_wide(&title);
+                        let hwnd = CreateWindowExW(
+                            0,
+                            class_name.as_ptr(),
+                            title_w.as_ptr(),
+                            style | WS_VISIBLE,
+                            CW_USEDEFAULT,
+                            CW_USEDEFAULT,
+                            rc.right - rc.left,
+                            rc.bottom - rc.top,
+                            ptr::null_mut(),
+                            ptr::null_mut(),
+                            hinst,
+                            ptr::null(),
+                        );
+                        if hwnd.is_null() {
+                            return Err(PluginError::InitFailed(
+                                "CreateWindowExW editor gagal".to_string(),
+                            ));
+                        }
+
+                        let dark: i32 = 1;
+                        let _ = DwmSetWindowAttribute(
+                            hwnd,
+                            DWMWA_USE_IMMERSIVE_DARK_MODE,
+                            &dark as *const i32 as *const _,
+                            std::mem::size_of::<i32>() as u32,
+                        );
+
+                        let attach_res = plugin.lock().open_editor(hwnd);
+                        match attach_res {
+                            Ok((real_w, real_h)) => {
+                                if real_w > 0 && real_h > 0 && (real_w != w || real_h != h) {
+                                    let mut nrc = RECT {
+                                        left: 0,
+                                        top: 0,
+                                        right: real_w.clamp(160, 1920),
+                                        bottom: real_h.clamp(100, 1200),
+                                    };
+                                    AdjustWindowRectEx(&mut nrc, style, 0, 0);
+                                    let _ = windows_sys::Win32::UI::WindowsAndMessaging::SetWindowPos(
+                                        hwnd,
+                                        ptr::null_mut(),
+                                        0,
+                                        0,
+                                        nrc.right - nrc.left,
+                                        nrc.bottom - nrc.top,
+                                        windows_sys::Win32::UI::WindowsAndMessaging::SWP_NOMOVE
+                                            | windows_sys::Win32::UI::WindowsAndMessaging::SWP_NOZORDER,
+                                    );
+                                }
+                                OPEN_WINDOWS.with(|m| {
+                                    m.borrow_mut().insert(hwnd as isize, slot_id.clone());
+                                });
+                                SetTimer(hwnd, TIMER_IDLE_ID, 30, None);
+                                ShowWindow(hwnd, SW_SHOW);
+                                SetForegroundWindow(hwnd);
+                                windows.insert(slot_id, OpenWindow { hwnd, plugin });
+                                Ok(())
+                            }
+                            Err(err) => {
+                                DestroyWindow(hwnd);
+                                Err(err)
+                            }
+                        }
+                    })();
+                    let _ = reply.send(res);
+                }
+                EditorCmd::Close { slot_id, reply } => {
+                    close_window_entry(&mut windows, &slot_id);
+                    let _ = reply.send(());
+                }
+                EditorCmd::Shutdown => {
+                    let keys: Vec<String> = windows.keys().cloned().collect();
+                    for k in keys {
+                        close_window_entry(&mut windows, &k);
+                    }
+                    running = false;
+                }
+            }
+        }
+
+        while PeekMessageW(&mut msg, ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+
+        let to_close: Vec<String> = CLOSE_QUEUE.with(|q| q.borrow_mut().drain(..).collect());
+        for k in to_close {
+            close_window_entry(&mut windows, &k);
+        }
+
+        let to_idle: Vec<String> = IDLE_TICK.with(|q| q.borrow_mut().drain(..).collect());
+        for k in to_idle {
+            if let Some(entry) = windows.get(&k) {
+                entry.plugin.lock().editor_idle();
+            }
+        }
+
+        if running {
+            std::thread::sleep(std::time::Duration::from_millis(12));
+        }
+    }
+}
