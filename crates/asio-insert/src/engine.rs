@@ -35,7 +35,7 @@ const TOTAL_BUFFER_INFOS: usize = TOTAL_HOST_CHANNELS * 2; // 6 inputs + 6 outpu
 pub enum AsioError {
     #[error("COM init gagal (HRESULT 0x{0:08X})")]
     ComInit(i32),
-    #[error("Driver Voicemeeter Insert ASIO tidak dapat dibuka (HRESULT 0x{0:08X}). Pastikan Voicemeeter berjalan dan tidak sedang dipakai Light Host.")]
+    #[error("Voicemeeter Insert ASIO driver could not be opened (HRESULT 0x{0:08X}). Make sure Voicemeeter Banana or Potato is running and no other ASIO insert host is active.")]
     CreateInstance(i32),
     #[error("ASIO init gagal: {0}")]
     Init(String),

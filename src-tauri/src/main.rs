@@ -19,13 +19,22 @@ use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Manager, State, WindowEvent};
 use vm_bridge::{VmBridge, VmStatusSnapshot};
-use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, INVALID_HANDLE_VALUE,
+};
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
 };
+use winreg::enums::HKEY_LOCAL_MACHINE;
+use winreg::RegKey;
 
 const SINGLE_INSTANCE_MUTEX: &str = "Local\\ThaaanHostSingleInstance";
+const DEFAULT_VST3_DIR: &str = r"C:\Program Files\Common Files\VST3";
+const STRIP_CHANNEL_LABELS: [&str; 3] = ["1-2", "3-4", "5-6"];
 const VM_CANDIDATES: &[&str] = &[
     r"C:\Program Files (x86)\VB\Voicemeeter\voicemeeterpro_x64.exe",
     r"C:\Program Files (x86)\VB\Voicemeeter\voicemeeter8x64.exe",
@@ -49,6 +58,89 @@ struct HostStatusPayload {
     vm: VmStatusSnapshot,
     rack: HostConfig,
     warnings: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct IntegrationStripInfo {
+    index: usize,
+    channels: &'static str,
+    label: String,
+    device_name: String,
+    insert_on: bool,
+    plugin_count: usize,
+    recommended: bool,
+}
+
+#[derive(Serialize)]
+struct IntegrationCheckPayload {
+    vm_installed: bool,
+    asio_driver_registered: bool,
+    vm_running: bool,
+    vm_type: String,
+    vm_insert_supported: bool,
+    asio_connected: bool,
+    asio_error: Option<String>,
+    conflicting_host: Option<String>,
+    strips: Vec<IntegrationStripInfo>,
+    vst3_dir: String,
+    vst3_dir_exists: bool,
+    has_thaaan_amp: bool,
+}
+
+#[derive(Serialize)]
+struct AutoIntegrateResult {
+    vm_type: String,
+    patched_strips: Vec<usize>,
+    asio_connected: bool,
+    sample_rate: u32,
+    buffer_size: u32,
+    message: String,
+}
+
+fn is_asio_insert_registered() -> bool {
+    RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey(r"SOFTWARE\ASIO\Voicemeeter Insert Virtual ASIO")
+        .is_ok()
+}
+
+fn detect_conflicting_asio_host() -> Option<String> {
+    const CONFLICTS: &[(&str, &str)] = &[
+        ("light host.exe", "Light Host"),
+        ("cantabile.exe", "Cantabile"),
+        ("carla.exe", "Carla"),
+        ("element.exe", "Element"),
+        ("savihost.exe", "SAVIHost"),
+        ("liveprofessor.exe", "LiveProfessor"),
+    ];
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == INVALID_HANDLE_VALUE || snap.is_null() {
+            return None;
+        }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut found = None;
+        if Process32FirstW(snap, &mut entry) != 0 {
+            loop {
+                let len = entry
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(entry.szExeFile.len());
+                let exe = String::from_utf16_lossy(&entry.szExeFile[..len]).to_ascii_lowercase();
+                if let Some(&(_, name)) = CONFLICTS.iter().find(|(proc_name, _)| *proc_name == exe)
+                {
+                    found = Some(name.to_string());
+                    break;
+                }
+                if Process32NextW(snap, &mut entry) == 0 {
+                    break;
+                }
+            }
+        }
+        CloseHandle(snap);
+        found
+    }
 }
 
 fn to_wide(s: &str) -> Vec<u16> {
@@ -129,6 +221,196 @@ fn launch_voicemeeter() -> Result<(), String> {
         }
     }
     Err("Voicemeeter executable not found".to_string())
+}
+
+#[tauri::command]
+fn check_integration(state: State<'_, AppState>) -> IntegrationCheckPayload {
+    let (vm_installed, snap) = {
+        let mut vm = state.vm.lock();
+        let installed = vm.is_dll_installed();
+        let snap = vm.poll_snapshot();
+        (installed, snap)
+    };
+    *state.last_vm.lock() = snap.clone();
+
+    let asio_driver_registered = is_asio_insert_registered();
+    let conflicting_host = detect_conflicting_asio_host();
+    let asio = state.asio_shared.snapshot_and_drain_peaks();
+    let rack = state.rack.snapshot_ui_state();
+
+    let vm_insert_supported = !snap.connected || snap.vm_type != "Standard";
+    let vst3_path = Path::new(DEFAULT_VST3_DIR);
+    let vst3_dir_exists = vst3_path.is_dir();
+    let has_thaaan_amp = vst3_path.join("ThaaanAmp.vst3").exists();
+
+    let strips = (0..3)
+        .map(|i| {
+            let s = &snap.strips[i];
+            let plugin_count = rack.strips[i].plugins.len();
+            let recommended = s.insert_on || !s.device_name.is_empty() || plugin_count > 0;
+            IntegrationStripInfo {
+                index: i,
+                channels: STRIP_CHANNEL_LABELS[i],
+                label: s.label.clone(),
+                device_name: s.device_name.clone(),
+                insert_on: s.insert_on,
+                plugin_count,
+                recommended,
+            }
+        })
+        .collect();
+
+    IntegrationCheckPayload {
+        vm_installed,
+        asio_driver_registered,
+        vm_running: snap.connected,
+        vm_type: snap.vm_type,
+        vm_insert_supported,
+        asio_connected: asio.connected,
+        asio_error: asio.last_error,
+        conflicting_host,
+        strips,
+        vst3_dir: DEFAULT_VST3_DIR.to_string(),
+        vst3_dir_exists,
+        has_thaaan_amp,
+    }
+}
+
+#[tauri::command]
+async fn auto_integrate_voicemeeter(
+    app: tauri::AppHandle,
+    strip_inserts: [bool; 3],
+) -> Result<AutoIntegrateResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let vm_installed = state.vm.lock().is_dll_installed();
+        if !vm_installed || !is_asio_insert_registered() {
+            return Err(
+                "Voicemeeter Banana or Potato is not installed (Insert Virtual ASIO driver missing)."
+                    .to_string(),
+            );
+        }
+
+        if !state.asio_shared.is_connected() {
+            if let Some(host) = detect_conflicting_asio_host() {
+                return Err(format!(
+                    "Close {host} first because Voicemeeter Insert ASIO allows only one host at a time."
+                ));
+            }
+        }
+
+        let mut snap = {
+            let mut vm = state.vm.lock();
+            vm.poll_snapshot()
+        };
+        if !snap.connected {
+            launch_voicemeeter()?;
+            for _ in 0..32 {
+                thread::sleep(Duration::from_millis(250));
+                snap = state.vm.lock().poll_snapshot();
+                if snap.connected {
+                    break;
+                }
+            }
+        }
+        *state.last_vm.lock() = snap.clone();
+
+        if !snap.connected {
+            return Err("Voicemeeter did not finish starting within 8 seconds.".to_string());
+        }
+        if snap.vm_type == "Standard" {
+            return Err(
+                "Voicemeeter Standard does not support Insert Virtual ASIO. Install Voicemeeter Banana or Potato."
+                    .to_string(),
+            );
+        }
+
+        let actual = state
+            .vm
+            .lock()
+            .set_patch_inserts_only(strip_inserts)
+            .map_err(|e| e.to_string())?;
+
+        let updated_snap = state.vm.lock().poll_snapshot();
+        *state.last_vm.lock() = updated_snap.clone();
+
+        if let Some(asio) = state.asio.lock().as_ref() {
+            asio.set_vm_running(true);
+            if !state.asio_shared.is_connected() {
+                asio.request_reconnect();
+            }
+        }
+
+        let mut asio_connected = state.asio_shared.is_connected();
+        if !asio_connected {
+            for _ in 0..40 {
+                thread::sleep(Duration::from_millis(100));
+                if state.asio_shared.is_connected() {
+                    asio_connected = true;
+                    break;
+                }
+            }
+        }
+
+        let asio_snap = state.asio_shared.snapshot_and_drain_peaks();
+        let patched_strips: Vec<usize> = actual
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &on)| if on { Some(i) } else { None })
+            .collect();
+        let ch_summary = if patched_strips.is_empty() {
+            "none".to_string()
+        } else {
+            patched_strips
+                .iter()
+                .map(|&i| STRIP_CHANNEL_LABELS[i])
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+
+        let message = if asio_connected {
+            let khz = (asio_snap.sample_rate as f32) / 1000.0;
+            let khz_txt = if asio_snap.sample_rate % 1000 == 0 {
+                format!("{:.0}kHz", khz)
+            } else {
+                format!("{:.1}kHz", khz)
+            };
+            format!(
+                "Connected: {} | {} | {} | Inserts: {}",
+                updated_snap.vm_type, khz_txt, asio_snap.buffer_size, ch_summary
+            )
+        } else {
+            format!(
+                "Patch Inserts updated ({}) on {}. ASIO reconnecting...",
+                ch_summary, updated_snap.vm_type
+            )
+        };
+
+        Ok(AutoIntegrateResult {
+            vm_type: updated_snap.vm_type,
+            patched_strips,
+            asio_connected,
+            sample_rate: asio_snap.sample_rate,
+            buffer_size: asio_snap.buffer_size,
+            message,
+        })
+    })
+    .await
+    .map_err(|e| format!("Auto-integrate task failed: {e}"))?
+}
+
+#[tauri::command]
+fn open_vst3_folder() -> Result<(), String> {
+    let target = if Path::new(DEFAULT_VST3_DIR).is_dir() {
+        DEFAULT_VST3_DIR
+    } else {
+        r"C:\Program Files\Common Files"
+    };
+    Command::new("explorer.exe")
+        .arg(target)
+        .spawn()
+        .map_err(|e| format!("Failed to open VST3 folder: {e}"))?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -483,6 +765,9 @@ fn main() {
             get_autostart,
             set_autostart,
             launch_voicemeeter,
+            check_integration,
+            auto_integrate_voicemeeter,
+            open_vst3_folder,
             scan_plugins,
             add_plugin,
             remove_plugin,

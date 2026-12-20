@@ -1,7 +1,9 @@
 import "./styles.css";
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AutoIntegrateResult,
   HostStatusPayload,
+  IntegrationCheckPayload,
   PluginDescriptor,
   PluginSlotConfig,
 } from "./types";
@@ -32,8 +34,15 @@ const elAsioText = document.getElementById("asio-text") as HTMLElement;
 const elVmBadge = document.getElementById("vm-badge") as HTMLButtonElement;
 const elVmText = document.getElementById("vm-text") as HTMLElement;
 const elBtnAutostart = document.getElementById("btn-autostart") as HTMLButtonElement;
+const elBtnSetup = document.getElementById("btn-setup") as HTMLButtonElement;
 const elBtnScan = document.getElementById("btn-scan") as HTMLButtonElement;
 const elBtnBypassAll = document.getElementById("btn-bypass-all") as HTMLButtonElement;
+const elSetupDialog = document.getElementById("setup-dialog") as HTMLDialogElement;
+const elBtnCloseSetup = document.getElementById("btn-close-setup") as HTMLButtonElement;
+const elSetupChecks = document.getElementById("setup-checks") as HTMLElement;
+const elSetupStrips = document.getElementById("setup-strips") as HTMLElement;
+const elSetupResult = document.getElementById("setup-result") as HTMLElement;
+const elBtnRunIntegrate = document.getElementById("btn-run-integrate") as HTMLButtonElement;
 const elToast = document.getElementById("toast-bar") as HTMLElement;
 const elStripsGrid = document.getElementById("strips-grid") as HTMLElement;
 const elBtnFolders = document.getElementById("btn-folders") as HTMLButtonElement;
@@ -641,6 +650,7 @@ async function pollStatus() {
 
     elBtnBypassAll.setAttribute("aria-pressed", String(status.rack.bypass_all));
     elBtnBypassAll.textContent = status.rack.bypass_all ? "Bypassed" : "Bypass";
+    elBtnSetup.classList.toggle("needs-attention", !status.vm.connected || !status.asio.connected);
 
     const sig = makeRackSignature(status);
     if (sig !== lastRackSignature || lastVmConnected !== status.vm.connected) {
@@ -693,6 +703,280 @@ elBtnAutostart.addEventListener("click", async () => {
     );
   } catch (err) {
     showToast(`Startup error: ${String(err)}`, "error");
+  }
+});
+
+function setSetupResult(text: string, kind: "idle" | "ok" | "err" = "idle") {
+  elSetupResult.textContent = text;
+  elSetupResult.className = "setup-result mono";
+  if (kind === "ok") elSetupResult.classList.add("is-ok");
+  if (kind === "err") elSetupResult.classList.add("is-err");
+}
+
+function makeSetupCheckRow(
+  title: string,
+  detail: string,
+  stateText: string,
+  stateKind: "ok" | "warn" | "err",
+  action?: { label: string; onClick: () => void }
+): HTMLElement {
+  const row = document.createElement("div");
+  row.className = "setup-row";
+
+  const info = document.createElement("div");
+  info.className = "setup-row-info";
+  const t = document.createElement("div");
+  t.className = "setup-row-title";
+  t.textContent = title;
+  const d = document.createElement("div");
+  d.className = "setup-row-detail mono";
+  d.textContent = detail;
+  d.title = detail;
+  info.append(t, d);
+
+  const actions = document.createElement("div");
+  actions.className = "setup-row-actions";
+  const st = document.createElement("span");
+  st.className = `setup-state mono is-${stateKind}`;
+  st.textContent = stateText;
+  actions.append(st);
+
+  if (action) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "btn btn-sm";
+    b.textContent = action.label;
+    b.addEventListener("click", action.onClick);
+    actions.append(b);
+  }
+
+  row.append(info, actions);
+  return row;
+}
+
+function renderSetupDialog(data: IntegrationCheckPayload, preserveSelection = false) {
+  const prevChecks = new Map<number, boolean>();
+  if (preserveSelection) {
+    elSetupStrips
+      .querySelectorAll<HTMLInputElement>("input[type='checkbox'][data-strip-idx]")
+      .forEach((cb) => prevChecks.set(Number(cb.dataset.stripIdx), cb.checked));
+  }
+
+  elSetupChecks.replaceChildren();
+
+  // Row 1: Voicemeeter installation & running status
+  if (!data.vm_installed || !data.asio_driver_registered) {
+    elSetupChecks.append(
+      makeSetupCheckRow(
+        "Voicemeeter",
+        "Install Voicemeeter Banana or Potato (Insert Virtual ASIO driver missing).",
+        "MISSING",
+        "err"
+      )
+    );
+  } else if (!data.vm_running) {
+    elSetupChecks.append(
+      makeSetupCheckRow(
+        "Voicemeeter",
+        "Installed, currently stopped.",
+        "STOPPED",
+        "warn",
+        {
+          label: "Launch",
+          onClick: async () => {
+            try {
+              await invoke("launch_voicemeeter");
+              setSetupResult("Starting Voicemeeter...", "idle");
+              window.setTimeout(() => void refreshSetupCheck(true), 2000);
+            } catch (err) {
+              setSetupResult(String(err), "err");
+            }
+          },
+        }
+      )
+    );
+  } else if (!data.vm_insert_supported) {
+    elSetupChecks.append(
+      makeSetupCheckRow(
+        "Voicemeeter",
+        "Standard has no Insert Virtual ASIO. Switch to Banana or Potato.",
+        "STANDARD",
+        "err"
+      )
+    );
+  } else {
+    elSetupChecks.append(
+      makeSetupCheckRow(
+        "Voicemeeter",
+        `Voicemeeter ${data.vm_type} active.`,
+        data.vm_type.toUpperCase(),
+        "ok"
+      )
+    );
+  }
+
+  // Row 2: Insert ASIO status / conflicting host
+  if (data.asio_connected) {
+    elSetupChecks.append(
+      makeSetupCheckRow(
+        "Insert Virtual ASIO",
+        "Connected and streaming audio.",
+        "OK",
+        "ok"
+      )
+    );
+  } else if (data.conflicting_host) {
+    elSetupChecks.append(
+      makeSetupCheckRow(
+        "Insert Virtual ASIO",
+        `Close ${data.conflicting_host} first (single-client ASIO lock).`,
+        "BUSY",
+        "err"
+      )
+    );
+  } else {
+    elSetupChecks.append(
+      makeSetupCheckRow(
+        "Insert Virtual ASIO",
+        data.asio_error ?? "Not connected yet.",
+        "OFF",
+        "warn"
+      )
+    );
+  }
+
+  // Row 3: VST3 extensions directory
+  const extDetail = data.has_thaaan_amp
+    ? `${data.vst3_dir} (Thaaan Amp found)`
+    : data.vst3_dir;
+  elSetupChecks.append(
+    makeSetupCheckRow(
+      "VST3 Extensions",
+      extDetail,
+      data.has_thaaan_amp ? "AMP OK" : data.vst3_dir_exists ? "READY" : "NONE",
+      data.has_thaaan_amp ? "ok" : "warn",
+      {
+        label: "Open Folder",
+        onClick: async () => {
+          try {
+            await invoke("open_vst3_folder");
+          } catch (err) {
+            setSetupResult(String(err), "err");
+          }
+        },
+      }
+    )
+  );
+
+  // Strip Patch Insert checkboxes
+  elSetupStrips.replaceChildren();
+  for (const s of data.strips) {
+    const lbl = document.createElement("label");
+    lbl.className = "setup-strip-opt";
+
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.dataset.stripIdx = String(s.index);
+    cb.checked = preserveSelection && prevChecks.has(s.index)
+      ? Boolean(prevChecks.get(s.index))
+      : s.recommended;
+
+    const ch = document.createElement("span");
+    ch.className = "setup-strip-ch mono";
+    ch.textContent = s.channels;
+
+    const meta = document.createElement("span");
+    meta.className = "setup-strip-meta";
+    const nm = document.createElement("span");
+    nm.className = "setup-strip-name";
+    nm.textContent = stripDisplayLabel(s.index, s.label);
+    const dv = document.createElement("span");
+    dv.className = "setup-strip-dev mono";
+    dv.textContent = s.device_name || (s.plugin_count > 0 ? `${s.plugin_count} plugin(s)` : "No input device");
+    meta.append(nm, dv);
+
+    const badge = document.createElement("span");
+    badge.className = `setup-state mono is-${s.insert_on ? "ok" : "warn"}`;
+    badge.textContent = s.insert_on ? "ON" : "OFF";
+
+    lbl.append(cb, ch, meta, badge);
+    elSetupStrips.append(lbl);
+  }
+
+  elBtnRunIntegrate.disabled =
+    !data.vm_installed || !data.asio_driver_registered || !data.vm_insert_supported;
+}
+
+async function refreshSetupCheck(preserveSelection = false) {
+  try {
+    const data = await invoke<IntegrationCheckPayload>("check_integration");
+    renderSetupDialog(data, preserveSelection);
+  } catch (err) {
+    setSetupResult(String(err), "err");
+  }
+}
+
+async function openSetupDialog() {
+  setSetupResult("Checking system...", "idle");
+  if (!elSetupDialog.open) {
+    elSetupDialog.showModal();
+  }
+  await refreshSetupCheck(false);
+  if (elSetupResult.textContent === "Checking system...") {
+    setSetupResult("Ready.", "idle");
+  }
+}
+
+elBtnSetup.addEventListener("click", () => {
+  void openSetupDialog();
+});
+
+elBtnCloseSetup.addEventListener("click", () => {
+  elSetupDialog.close();
+});
+
+elSetupDialog.addEventListener("click", (e) => {
+  if (e.target === elSetupDialog) {
+    elSetupDialog.close();
+  }
+});
+
+elSetupDialog.addEventListener("close", () => {
+  elBtnSetup.focus();
+});
+
+elBtnRunIntegrate.addEventListener("click", async () => {
+  const stripInserts: [boolean, boolean, boolean] = [false, false, false];
+  elSetupStrips
+    .querySelectorAll<HTMLInputElement>("input[type='checkbox'][data-strip-idx]")
+    .forEach((cb) => {
+      const idx = Number(cb.dataset.stripIdx);
+      if (idx >= 0 && idx < 3) stripInserts[idx] = cb.checked;
+    });
+
+  elBtnRunIntegrate.disabled = true;
+  elBtnRunIntegrate.textContent = "Integrating...";
+  setSetupResult("Applying Patch Insert lines...", "idle");
+
+  let checkedState = false;
+  try {
+    const res = await invoke<AutoIntegrateResult>("auto_integrate_voicemeeter", {
+      stripInserts,
+    });
+    setSetupResult(res.message, res.asio_connected ? "ok" : "idle");
+    showToast(res.message, res.asio_connected ? "ok" : "info", 3600);
+    await refreshSetupCheck(true);
+    checkedState = true;
+    await pollStatus();
+  } catch (err) {
+    const msg = String(err);
+    setSetupResult(msg, "err");
+    showToast(msg, "error", 4800);
+  } finally {
+    elBtnRunIntegrate.textContent = "Auto-Integrate";
+    if (!checkedState) {
+      elBtnRunIntegrate.disabled = false;
+    }
   }
 });
 

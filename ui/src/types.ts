@@ -44,6 +44,7 @@ export interface AsioStatusSnapshot {
 export interface VmStripState {
   index: number;
   label: string;
+  device_name: string;
   insert_on: boolean;
   mono: boolean;
   mute: boolean;
@@ -64,4 +65,38 @@ export interface HostStatusPayload {
   vm: VmStatusSnapshot;
   rack: HostConfig;
   warnings: string[];
+}
+
+export interface IntegrationStripInfo {
+  index: number;
+  channels: string;
+  label: string;
+  device_name: string;
+  insert_on: boolean;
+  plugin_count: number;
+  recommended: boolean;
+}
+
+export interface IntegrationCheckPayload {
+  vm_installed: boolean;
+  asio_driver_registered: boolean;
+  vm_running: boolean;
+  vm_type: string;
+  vm_insert_supported: boolean;
+  asio_connected: boolean;
+  asio_error: string | null;
+  conflicting_host: string | null;
+  strips: IntegrationStripInfo[];
+  vst3_dir: string;
+  vst3_dir_exists: boolean;
+  has_thaaan_amp: boolean;
+}
+
+export interface AutoIntegrateResult {
+  vm_type: string;
+  patched_strips: number[];
+  asio_connected: boolean;
+  sample_rate: number;
+  buffer_size: number;
+  message: string;
 }

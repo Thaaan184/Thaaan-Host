@@ -21,12 +21,15 @@ pub enum VmError {
     NotConnected(i32),
     #[error("Gagal membaca/menulis parameter `{param}` (code={code})")]
     ParamFailed { param: String, code: i32 },
+    #[error("{0}")]
+    UnsupportedVersion(String),
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct VmStripState {
     pub index: usize,
     pub label: String,
+    pub device_name: String,
     pub insert_on: bool,
     pub mono: bool,
     pub mute: bool,
@@ -40,6 +43,7 @@ impl VmStripState {
         Self {
             index,
             label: format!("Strip {}", index + 1),
+            device_name: String::new(),
             insert_on: false,
             mono: false,
             mute: false,
@@ -156,6 +160,10 @@ impl VmBridge {
         Ok(())
     }
 
+    pub fn is_dll_installed(&self) -> bool {
+        Path::new(&self.dll_path).is_file()
+    }
+
     pub fn try_connect(&mut self) -> Result<(), VmError> {
         self.ensure_loaded()?;
         let api = self.api.as_ref().unwrap();
@@ -258,6 +266,8 @@ impl VmBridge {
             } else {
                 label_raw
             };
+            let dev_raw = self.get_string(&format!("Strip[{i}].device.name"));
+            let device_name = if dev_raw == "-" { String::new() } else { dev_raw };
             let ins_l = self.get_float(&format!("Patch.Insert[{}]", i * 2)).unwrap_or(0.0);
             let ins_r = self
                 .get_float(&format!("Patch.Insert[{}]", i * 2 + 1))
@@ -265,6 +275,7 @@ impl VmBridge {
             snap.strips[i] = VmStripState {
                 index: i,
                 label,
+                device_name,
                 insert_on: ins_l > 0.5 && ins_r > 0.5,
                 mono: self.get_float(&format!("Strip[{i}].Mono")).unwrap_or(0.0) > 0.5,
                 mute: self.get_float(&format!("Strip[{i}].Mute")).unwrap_or(0.0) > 0.5,
@@ -288,6 +299,50 @@ impl VmBridge {
         self.set_float(&format!("Patch.Insert[{}]", strip_index * 2), val)?;
         self.set_float(&format!("Patch.Insert[{}]", strip_index * 2 + 1), val)?;
         Ok(())
+    }
+
+    /// Updates ONLY `Patch.Insert[0..5]` lines without touching EQ, Gain, Comp, Gate, Mono, Mute, or bus routing.
+    pub fn set_patch_inserts_only(
+        &mut self,
+        desired: [bool; VM_STRIP_COUNT],
+    ) -> Result<[bool; VM_STRIP_COUNT], VmError> {
+        self.try_connect()?;
+        let api = self.api.as_ref().unwrap();
+        let mut vm_type_code = 0i32;
+        let rc = unsafe { (api.get_type)(&mut vm_type_code) };
+        if rc != 0 {
+            return Err(VmError::NotConnected(rc));
+        }
+        if vm_type_code == 1 {
+            return Err(VmError::UnsupportedVersion(
+                "Voicemeeter Standard does not include Insert Virtual ASIO. Install Voicemeeter Banana or Potato.".to_string(),
+            ));
+        }
+
+        for (i, &on) in desired.iter().enumerate() {
+            let val = if on { 1.0 } else { 0.0 };
+            self.set_float(&format!("Patch.Insert[{}]", i * 2), val)?;
+            self.set_float(&format!("Patch.Insert[{}]", i * 2 + 1), val)?;
+        }
+
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let mut actual = [false; VM_STRIP_COUNT];
+        for attempt in 0..6 {
+            let api = self.api.as_ref().unwrap();
+            let _ = unsafe { (api.is_dirty)() };
+            for (i, slot) in actual.iter_mut().enumerate() {
+                let l = self.get_float(&format!("Patch.Insert[{}]", i * 2)).unwrap_or(0.0);
+                let r = self
+                    .get_float(&format!("Patch.Insert[{}]", i * 2 + 1))
+                    .unwrap_or(0.0);
+                *slot = l > 0.5 && r > 0.5;
+            }
+            if actual == desired || attempt == 5 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(40));
+        }
+        Ok(actual)
     }
 
     pub fn set_strip_toggle(
@@ -361,6 +416,13 @@ mod tests {
         assert!(!snap.connected);
         assert!(snap.error.is_some());
         assert_eq!(snap.strips[0].label, "Strip 1");
+    }
+
+    #[test]
+    fn set_patch_inserts_missing_dll_returns_err() {
+        let mut vm = VmBridge::new(r"C:\nonexistent\VoicemeeterRemote64.dll");
+        let err = vm.set_patch_inserts_only([true, false, false]).unwrap_err();
+        assert!(matches!(err, VmError::DllNotFound(_)));
     }
 
     #[test]

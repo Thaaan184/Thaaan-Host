@@ -252,6 +252,31 @@ button:disabled {
   background: var(--signal-ok);
 }
 
+.btn-setup.needs-attention {
+  border-color: var(--accent-amber);
+  color: #f5c07d;
+}
+
+.btn-primary-amber {
+  background: var(--accent-amber);
+  border-color: #f0b166;
+  color: #141517;
+  font-weight: 700;
+}
+
+.btn-primary-amber:hover:not(:disabled) {
+  background: #eea54f;
+  border-color: #f7c78a;
+  color: #141517;
+}
+
+.btn-primary-amber:disabled {
+  background: var(--accent-amber-dim);
+  border-color: var(--border-subtle);
+  color: var(--text-muted);
+  opacity: 0.75;
+}
+
 .btn-bypass[aria-pressed="true"] {
   background: var(--signal-clip-dim);
   border-color: var(--signal-clip);
@@ -768,6 +793,211 @@ button:disabled {
 .drawer-add {
   display: flex;
   gap: 6px;
+}
+
+/* Setup Native Dialog */
+.setup-dialog {
+  padding: 0;
+  width: min(500px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  color: var(--text-primary);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.58);
+}
+
+.setup-dialog::backdrop {
+  background: rgba(10, 11, 13, 0.72);
+}
+
+.setup-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.dialog-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--text-primary);
+}
+
+.dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px;
+  overflow-y: auto;
+}
+
+.setup-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.setup-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.setup-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 9px;
+  background: var(--bg-recessed);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+}
+
+.setup-row-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.setup-row-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.setup-row-detail {
+  font-size: 10px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.setup-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.setup-state {
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.setup-state.is-ok {
+  color: #8ae0b1;
+}
+
+.setup-state.is-warn {
+  color: #f5c07d;
+}
+
+.setup-state.is-err {
+  color: #ff9c9f;
+}
+
+.setup-strips {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.setup-strip-opt {
+  display: grid;
+  grid-template-columns: auto 30px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  background: var(--bg-recessed);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.setup-strip-opt:hover {
+  border-color: var(--border-strong);
+}
+
+.setup-strip-opt input[type="checkbox"] {
+  margin: 0;
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent-amber);
+}
+
+.setup-strip-ch {
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.setup-strip-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.setup-strip-name {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.setup-strip-dev {
+  font-size: 10px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.setup-note {
+  margin: 2px 0 0;
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.dialog-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.setup-result {
+  min-width: 0;
+  font-size: 10px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.setup-result.is-ok {
+  color: #8ae0b1;
+}
+
+.setup-result.is-err {
+  color: #ff9c9f;
 }
 
 /* Floating Toast (CLS = 0) */

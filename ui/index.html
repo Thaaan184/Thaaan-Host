@@ -34,6 +34,12 @@
             <span class="dot" aria-hidden="true"></span>
             <span>Startup</span>
           </button>
+          <button
+            type="button"
+            id="btn-setup"
+            class="btn btn-setup"
+            title="Voicemeeter auto-integrate and extensions"
+          >Setup</button>
           <button type="button" id="btn-scan" class="btn">Scan</button>
           <button type="button" id="btn-bypass-all" class="btn btn-bypass" aria-pressed="false">Bypass</button>
         </div>
@@ -74,6 +80,30 @@
           <button type="button" id="btn-add-dir" class="btn btn-sm">Add</button>
         </div>
       </section>
+
+      <dialog id="setup-dialog" class="setup-dialog" aria-labelledby="setup-title">
+        <div class="dialog-head">
+          <h2 id="setup-title" class="dialog-title">Voicemeeter Setup</h2>
+          <button type="button" id="btn-close-setup" class="btn-icon" aria-label="Close setup">&times;</button>
+        </div>
+
+        <div class="dialog-body">
+          <div id="setup-checks" class="setup-section" aria-label="System checks"></div>
+
+          <div class="setup-section">
+            <div class="setup-label">Patch Insert Lines</div>
+            <div id="setup-strips" class="setup-strips"></div>
+            <p class="setup-note">
+              Only toggles Patch Insert lines. Your EQ, Gain, Comp, Gate, and bus routing stay untouched.
+            </p>
+          </div>
+        </div>
+
+        <div class="dialog-foot">
+          <span id="setup-result" class="setup-result mono" aria-live="polite"></span>
+          <button type="button" id="btn-run-integrate" class="btn btn-primary-amber">Auto-Integrate</button>
+        </div>
+      </dialog>
 
       <div id="toast-bar" class="toast-bar" role="status" aria-live="polite" hidden></div>
     </div>

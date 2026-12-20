@@ -77,7 +77,7 @@ pub struct HostConfig {
 impl Default for HostConfig {
     fn default() -> Self {
         Self {
-            custom_scan_dirs: vec![r"D:\App\Light Host 1.2.1 Win64\Plugin".to_string()],
+            custom_scan_dirs: Vec::new(),
             bypass_all: false,
             strips: [
                 StripConfig {

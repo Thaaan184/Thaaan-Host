@@ -30,7 +30,8 @@ Dokumen ini menjadi acuan visual tunggal untuk `Thaaan Host` agar konsisten deng
 ## Tata Letak & Komposisi (Anti-Clutter)
 
 - **Jendela utama:** `980 x 620` (min `860 x 540`, responsif turun ke `<= 780 px` tanpa horizontal overflow).
-- **Topbar (`44 px`):** `<h1>Thaaan Host</h1>` tanpa dot dekoratif di kiri, satu strip telemetri terpadu (`ASIO` + `VM`) di tengah, serta tiga kontrol singkat (`Startup`, `Scan`, `Bypass`) di kanan.
+- **Topbar (`44 px`):** `<h1>Thaaan Host</h1>` tanpa dot dekoratif di kiri, satu strip telemetri terpadu (`ASIO` + `VM`) di tengah, serta kontrol singkat (`Startup`, `Setup`, `Scan`, `Bypass`) di kanan.
+- **Dialog `Setup` (native `<dialog>`):** Dibuka lewat tombol `Setup` di topbar (border amber tipis saat VM/ASIO terputus). Memuat 3 pemeriksaan langsung (`Voicemeeter`, `Insert Virtual ASIO`, `VST3 Extensions` dengan tombol `Open Folder`), pilihan checkbox `Patch Insert Lines` (`1-2`, `3-4`, `5-6`) beserta nama device fisik, catatan keamanan bahwa EQ/Gain/Comp/Gate/bus routing tidak disentuh, dan tombol utama amber **`Auto-Integrate`**.
 - **Tiga kolom strip (`1-2`, `3-4`, `5-6`):** Header ringkas dengan tombol fokus **`INSERT`** (solid amber saat aktif, recessed saat mati), satu segmented bar `MONO | A1 | B1 | MUTE`, meter `IN` / `OUT` flush dengan hairline (menampilkan `--` saat hening), daftar slot plugin tanpa border badge berlebihan, dan tombol `↑` / `↓` hanya muncul saat jumlah plugin lebih dari satu.
 - **Footer (`32 px`):** Tombol `Folders (N)` untuk membuka drawer folder kustom (`Escape` untuk menutup), serta hitungan plugin (`14 plugins`).
 - **Toast mengambang:** Posisi `fixed` di kanan bawah agar tidak mendorong tata letak (zero layout shift).
