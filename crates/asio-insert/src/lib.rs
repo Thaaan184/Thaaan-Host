@@ -1,15 +1,33 @@
-//! Voicemeeter Insert Virtual ASIO client (`CLSID {368955AF-5482-4057-AB31-D094AF769772}`).
+//! Cross-platform audio insert backend:
+//! - Windows (x64/x86): `Voicemeeter Insert Virtual ASIO` (`CLSID {368955AF-5482-4057-AB31-D094AF769772}`)
+//! - Linux (x86_64): PipeWire / JACK (`libjack.so.0`)
 
 pub mod convert;
+
+#[cfg(windows)]
 pub mod engine;
+#[cfg(windows)]
 pub mod raw;
+
+#[cfg(target_os = "linux")]
+pub mod linux_jack;
 
 pub use convert::{
     channel_to_strip, strip_channel_index, SampleFormat, CHANNELS_PER_STRIP, STRIP_COUNT,
     TOTAL_HOST_CHANNELS,
 };
-pub use engine::{AsioEngine, AsioError, AsioSharedState, AsioStatusSnapshot, ProcessCallback, StripAudioBlock};
+
+#[cfg(windows)]
+pub use engine::{
+    AsioEngine, AsioError, AsioSharedState, AsioStatusSnapshot, ProcessCallback, StripAudioBlock,
+};
+#[cfg(windows)]
 pub use raw::VOICEMEETER_INSERT_CLSID;
+
+#[cfg(target_os = "linux")]
+pub use linux_jack::{
+    AsioEngine, AsioError, AsioSharedState, AsioStatusSnapshot, ProcessCallback, StripAudioBlock,
+};
 
 #[cfg(test)]
 mod tests {

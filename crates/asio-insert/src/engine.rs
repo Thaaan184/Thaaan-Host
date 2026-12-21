@@ -11,10 +11,10 @@ use crate::raw::{
     K_ASIO_SUPPORTS_TIME_INFO, VOICEMEETER_INSERT_CLSID,
 };
 use atomic_float::AtomicF32;
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use std::ffi::{c_char, c_void};
 use std::ptr;
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -33,17 +33,17 @@ const TOTAL_BUFFER_INFOS: usize = TOTAL_HOST_CHANNELS * 2; // 6 inputs + 6 outpu
 
 #[derive(Debug, Error)]
 pub enum AsioError {
-    #[error("COM init gagal (HRESULT 0x{0:08X})")]
+    #[error("COM init failed (HRESULT 0x{0:08X})")]
     ComInit(i32),
     #[error("Voicemeeter Insert ASIO driver could not be opened (HRESULT 0x{0:08X}). Make sure Voicemeeter Banana or Potato is running and no other ASIO insert host is active.")]
     CreateInstance(i32),
-    #[error("ASIO init gagal: {0}")]
+    #[error("ASIO init failed: {0}")]
     Init(String),
-    #[error("Jumlah kanal tidak cukup: in={0}, out={1} (butuh minimal {TOTAL_HOST_CHANNELS})")]
+    #[error("Not enough channels: in={0}, out={1} (need at least {TOTAL_HOST_CHANNELS})")]
     InsufficientChannels(i32, i32),
-    #[error("Format sampel ASIO tidak didukung: {0}")]
+    #[error("Unsupported ASIO sample format: {0}")]
     UnsupportedFormat(i32),
-    #[error("Panggilan ASIO `{0}` gagal (code={1}): {2}")]
+    #[error("ASIO call `{0}` failed (code={1}): {2}")]
     DriverCall(&'static str, i32, String),
 }
 
@@ -51,6 +51,7 @@ pub struct StripAudioBlock<'a> {
     pub strip_index: usize,
     pub sample_rate: f32,
     pub frames: usize,
+    pub insert_active: bool,
     pub in_l: &'a [f32],
     pub in_r: &'a [f32],
     pub out_l: &'a mut [f32],
@@ -75,6 +76,8 @@ pub struct AsioStatusSnapshot {
 
 pub struct AsioSharedState {
     connected: AtomicBool,
+    ui_visible: AtomicBool,
+    strip_insert_mask: AtomicU8,
     sample_rate_hz: AtomicU32,
     buffer_size: AtomicU32,
     cpu_load_pct: AtomicF32,
@@ -97,6 +100,8 @@ impl AsioSharedState {
     pub fn new() -> Self {
         Self {
             connected: AtomicBool::new(false),
+            ui_visible: AtomicBool::new(false),
+            strip_insert_mask: AtomicU8::new(0b111),
             sample_rate_hz: AtomicU32::new(48_000),
             buffer_size: AtomicU32::new(0),
             cpu_load_pct: AtomicF32::new(0.0),
@@ -112,6 +117,29 @@ impl AsioSharedState {
 
     pub fn is_connected(&self) -> bool {
         self.connected.load(Ordering::Acquire)
+    }
+
+    pub fn set_ui_visible(&self, visible: bool) {
+        self.ui_visible.store(visible, Ordering::Release);
+        if !visible {
+            for s in 0..STRIP_COUNT {
+                for c in 0..2 {
+                    self.in_peaks[s][c].store(0.0, Ordering::Relaxed);
+                    self.out_peaks[s][c].store(0.0, Ordering::Relaxed);
+                }
+            }
+        }
+    }
+
+    pub fn set_strip_insert_mask(&self, mask: u8) {
+        self.strip_insert_mask.store(mask, Ordering::Release);
+    }
+
+    pub fn is_strip_insert_active(&self, idx: usize) -> bool {
+        if idx >= STRIP_COUNT {
+            return false;
+        }
+        (self.strip_insert_mask.load(Ordering::Acquire) & (1 << idx)) != 0
     }
 
     pub fn snapshot_and_drain_peaks(&self) -> AsioStatusSnapshot {
@@ -160,6 +188,23 @@ impl AsioSharedState {
     }
 }
 
+type WakeSignal = Arc<(Mutex<bool>, Condvar)>;
+
+fn notify_wake(wake: &WakeSignal) {
+    let (lock, cv) = wake.as_ref();
+    *lock.lock() = true;
+    cv.notify_all();
+}
+
+fn wait_wake(wake: &WakeSignal, timeout: Duration) {
+    let (lock, cv) = wake.as_ref();
+    let mut guard = lock.lock();
+    if !*guard {
+        let _ = cv.wait_for(&mut guard, timeout);
+    }
+    *guard = false;
+}
+
 struct ActiveCallbackContext {
     asio: *mut IAsio,
     buffer_infos: [AsioBufferInfo; TOTAL_BUFFER_INFOS],
@@ -170,6 +215,7 @@ struct ActiveCallbackContext {
     shared: Arc<AsioSharedState>,
     process_cb: ProcessCallback,
     reset_requested: Arc<AtomicBool>,
+    wake: WakeSignal,
     // Pre-allocated audio scratch buffers (never resized in callback).
     in_l: [[f32; MAX_BLOCK_FRAMES]; STRIP_COUNT],
     in_r: [[f32; MAX_BLOCK_FRAMES]; STRIP_COUNT],
@@ -193,6 +239,8 @@ unsafe extern "C" fn asio_buffer_switch(double_buffer_index: i32, _direct_proces
         ctx.shared.callback_count.fetch_add(1, Ordering::Relaxed);
         let idx = (double_buffer_index & 1) as usize;
         let frames = ctx.buffer_size.min(MAX_BLOCK_FRAMES);
+        let ui_vis = ctx.shared.ui_visible.load(Ordering::Relaxed);
+        let ins_mask = ctx.shared.strip_insert_mask.load(Ordering::Relaxed);
 
         for strip in 0..STRIP_COUNT {
             let Some(ch_l) = strip_channel_index(strip, 0) else {
@@ -204,21 +252,23 @@ unsafe extern "C" fn asio_buffer_switch(double_buffer_index: i32, _direct_proces
 
             let in_ptr_l = ctx.buffer_infos[ch_l].buffers[idx] as *const u8;
             let in_ptr_r = ctx.buffer_infos[ch_r].buffers[idx] as *const u8;
+            let out_ptr_l = ctx.buffer_infos[TOTAL_HOST_CHANNELS + ch_l].buffers[idx] as *mut u8;
+            let out_ptr_r = ctx.buffer_infos[TOTAL_HOST_CHANNELS + ch_r].buffers[idx] as *mut u8;
+            let insert_active = (ins_mask & (1 << strip)) != 0;
 
             read_asio_buffer(in_ptr_l, ctx.in_formats[ch_l], &mut ctx.in_l[strip][..frames]);
             read_asio_buffer(in_ptr_r, ctx.in_formats[ch_r], &mut ctx.in_r[strip][..frames]);
 
-            AsioSharedState::store_peak(&ctx.shared.in_peaks[strip][0], &ctx.in_l[strip][..frames]);
-            AsioSharedState::store_peak(&ctx.shared.in_peaks[strip][1], &ctx.in_r[strip][..frames]);
-
-            // Default pass-through so an unconfigured strip stays transparent.
-            ctx.out_l[strip][..frames].copy_from_slice(&ctx.in_l[strip][..frames]);
-            ctx.out_r[strip][..frames].copy_from_slice(&ctx.in_r[strip][..frames]);
+            if ui_vis {
+                AsioSharedState::store_peak(&ctx.shared.in_peaks[strip][0], &ctx.in_l[strip][..frames]);
+                AsioSharedState::store_peak(&ctx.shared.in_peaks[strip][1], &ctx.in_r[strip][..frames]);
+            }
 
             let mut block = StripAudioBlock {
                 strip_index: strip,
                 sample_rate: ctx.sample_rate,
                 frames,
+                insert_active,
                 in_l: &ctx.in_l[strip][..frames],
                 in_r: &ctx.in_r[strip][..frames],
                 out_l: &mut ctx.out_l[strip][..frames],
@@ -226,17 +276,17 @@ unsafe extern "C" fn asio_buffer_switch(double_buffer_index: i32, _direct_proces
             };
             (ctx.process_cb)(&mut block);
 
-            AsioSharedState::store_peak(
-                &ctx.shared.out_peaks[strip][0],
-                &ctx.out_l[strip][..frames],
-            );
-            AsioSharedState::store_peak(
-                &ctx.shared.out_peaks[strip][1],
-                &ctx.out_r[strip][..frames],
-            );
+            if ui_vis {
+                AsioSharedState::store_peak(
+                    &ctx.shared.out_peaks[strip][0],
+                    &ctx.out_l[strip][..frames],
+                );
+                AsioSharedState::store_peak(
+                    &ctx.shared.out_peaks[strip][1],
+                    &ctx.out_r[strip][..frames],
+                );
+            }
 
-            let out_ptr_l = ctx.buffer_infos[TOTAL_HOST_CHANNELS + ch_l].buffers[idx] as *mut u8;
-            let out_ptr_r = ctx.buffer_infos[TOTAL_HOST_CHANNELS + ch_r].buffers[idx] as *mut u8;
             write_asio_buffer(
                 out_ptr_l,
                 ctx.out_formats[ch_l],
@@ -271,7 +321,9 @@ unsafe extern "C" fn asio_buffer_switch(double_buffer_index: i32, _direct_proces
 unsafe extern "C" fn asio_sample_rate_did_change(_s_rate: f64) {
     let ctx_ptr = ACTIVE_CTX.load(Ordering::Acquire);
     if !ctx_ptr.is_null() {
-        (*ctx_ptr).reset_requested.store(true, Ordering::Release);
+        let ctx = &*ctx_ptr;
+        ctx.reset_requested.store(true, Ordering::Release);
+        notify_wake(&ctx.wake);
     }
 }
 
@@ -295,7 +347,9 @@ unsafe extern "C" fn asio_message(
         K_ASIO_RESET_REQUEST | K_ASIO_BUFFER_SIZE_CHANGE => {
             let ctx_ptr = ACTIVE_CTX.load(Ordering::Acquire);
             if !ctx_ptr.is_null() {
-                (*ctx_ptr).reset_requested.store(true, Ordering::Release);
+                let ctx = &*ctx_ptr;
+                ctx.reset_requested.store(true, Ordering::Release);
+                notify_wake(&ctx.wake);
             }
             1
         }
@@ -326,6 +380,7 @@ pub struct AsioEngine {
     stop_flag: Arc<AtomicBool>,
     reconnect_flag: Arc<AtomicBool>,
     vm_running: Arc<AtomicBool>,
+    wake: WakeSignal,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -335,16 +390,18 @@ impl AsioEngine {
         let stop_flag = Arc::new(AtomicBool::new(false));
         let reconnect_flag = Arc::new(AtomicBool::new(false));
         let vm_running = Arc::new(AtomicBool::new(true));
+        let wake = Arc::new((Mutex::new(false), Condvar::new()));
 
         let s_clone = shared.clone();
         let stop_clone = stop_flag.clone();
         let rec_clone = reconnect_flag.clone();
         let vm_clone = vm_running.clone();
+        let wake_clone = wake.clone();
 
         let thread = thread::Builder::new()
             .name("thaaan-asio-com".to_string())
             .spawn(move || {
-                run_com_thread(s_clone, stop_clone, rec_clone, vm_clone, process_cb);
+                run_com_thread(s_clone, stop_clone, rec_clone, vm_clone, wake_clone, process_cb);
             })
             .expect("spawn asio com thread");
 
@@ -353,6 +410,7 @@ impl AsioEngine {
             stop_flag,
             reconnect_flag,
             vm_running,
+            wake,
             thread: Some(thread),
         }
     }
@@ -363,17 +421,22 @@ impl AsioEngine {
 
     pub fn request_reconnect(&self) {
         self.reconnect_flag.store(true, Ordering::Release);
+        notify_wake(&self.wake);
     }
 
     pub fn set_vm_running(&self, running: bool) {
         let prev = self.vm_running.swap(running, Ordering::AcqRel);
-        if !prev && running {
-            self.reconnect_flag.store(true, Ordering::Release);
+        if prev != running {
+            if !prev && running {
+                self.reconnect_flag.store(true, Ordering::Release);
+            }
+            notify_wake(&self.wake);
         }
     }
 
     pub fn stop(&mut self) {
         self.stop_flag.store(true, Ordering::Release);
+        notify_wake(&self.wake);
         if let Some(handle) = self.thread.take() {
             let _ = handle.join();
         }
@@ -397,6 +460,7 @@ unsafe fn run_session(
     stop_flag: &Arc<AtomicBool>,
     reconnect_flag: &Arc<AtomicBool>,
     vm_running: &Arc<AtomicBool>,
+    wake: &WakeSignal,
     process_cb: &ProcessCallback,
 ) -> Result<(), AsioError> {
     let clsid: GUID = VOICEMEETER_INSERT_CLSID;
@@ -540,6 +604,7 @@ unsafe fn run_session(
         shared: shared.clone(),
         process_cb: process_cb.clone(),
         reset_requested: reset_requested.clone(),
+        wake: wake.clone(),
         in_l: [[0.0; MAX_BLOCK_FRAMES]; STRIP_COUNT],
         in_r: [[0.0; MAX_BLOCK_FRAMES]; STRIP_COUNT],
         out_l: [[0.0; MAX_BLOCK_FRAMES]; STRIP_COUNT],
@@ -575,7 +640,7 @@ unsafe fn run_session(
         && !reset_requested.load(Ordering::Acquire)
         && vm_running.load(Ordering::Acquire)
     {
-        thread::sleep(Duration::from_millis(25));
+        wait_wake(wake, Duration::from_millis(500));
         let cur_cb = shared.callback_count.load(Ordering::Relaxed);
         if cur_cb != last_cb {
             last_cb = cur_cb;
@@ -604,6 +669,7 @@ fn run_com_thread(
     stop_flag: Arc<AtomicBool>,
     reconnect_flag: Arc<AtomicBool>,
     vm_running: Arc<AtomicBool>,
+    wake: WakeSignal,
     process_cb: ProcessCallback,
 ) {
     unsafe {
@@ -624,17 +690,12 @@ fn run_com_thread(
                 shared.cpu_load_pct.store(0.0, Ordering::Relaxed);
                 shared.set_error(Some("Waiting for Voicemeeter".to_string()));
                 waited_for_vm = true;
-                thread::sleep(Duration::from_millis(100));
+                wait_wake(&wake, Duration::from_millis(500));
                 continue;
             }
             if waited_for_vm {
                 waited_for_vm = false;
-                for _ in 0..6 {
-                    if stop_flag.load(Ordering::Acquire) || !vm_running.load(Ordering::Acquire) {
-                        break;
-                    }
-                    thread::sleep(Duration::from_millis(100));
-                }
+                wait_wake(&wake, Duration::from_millis(500));
                 if stop_flag.load(Ordering::Acquire) || !vm_running.load(Ordering::Acquire) {
                     continue;
                 }
@@ -642,23 +703,15 @@ fn run_com_thread(
 
             reconnect_flag.store(false, Ordering::Release);
             if let Err(err) =
-                run_session(&shared, &stop_flag, &reconnect_flag, &vm_running, &process_cb)
+                run_session(&shared, &stop_flag, &reconnect_flag, &vm_running, &wake, &process_cb)
             {
                 shared.connected.store(false, Ordering::Release);
                 shared.set_error(Some(err.to_string()));
-                for _ in 0..20 {
-                    if stop_flag.load(Ordering::Acquire)
-                        || reconnect_flag.load(Ordering::Acquire)
-                        || !vm_running.load(Ordering::Acquire)
-                    {
-                        break;
-                    }
-                    thread::sleep(Duration::from_millis(100));
-                }
+                wait_wake(&wake, Duration::from_millis(2000));
             }
         }
 
-        if mmcss_handle != ptr::null_mut() {
+        if !mmcss_handle.is_null() {
             let _ = AvRevertMmThreadCharacteristics(mmcss_handle);
         }
         CoUninitialize();

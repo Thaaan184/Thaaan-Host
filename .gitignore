@@ -1,9 +1,9 @@
 /target
-ui/node_modules
-ui/dist
 /release
 *.log
 *.zip
+*.tar.gz
+*.deb
 *.wav
 .vscode/
 *.pdb

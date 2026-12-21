@@ -1,4 +1,4 @@
-//! Safe VST2/VST3 filesystem scanner with PE64 export table pre-check.
+//! Safe VST2/VST3 filesystem scanner supporting Windows x64 (PE32+), Windows x86 (PE32), and Linux x64 (ELF64).
 
 use crate::types::{PluginDescriptor, PluginFormat};
 use std::collections::HashSet;
@@ -7,26 +7,65 @@ use std::path::{Path, PathBuf};
 
 pub fn default_scan_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    for p in [
+    #[cfg(all(windows, target_pointer_width = "64"))]
+    let candidates: &[&str] = &[
         r"C:\Program Files\Common Files\VST3",
         r"C:\Program Files\VstPlugins",
         r"C:\Program Files\Steinberg\VstPlugins",
-    ] {
+    ];
+    #[cfg(all(windows, target_pointer_width = "32"))]
+    let candidates: &[&str] = &[
+        r"C:\Program Files (x86)\Common Files\VST3",
+        r"C:\Program Files (x86)\VstPlugins",
+        r"C:\Program Files (x86)\Steinberg\VstPlugins",
+        r"C:\Program Files\Common Files\VST3",
+        r"C:\Program Files\VstPlugins",
+    ];
+    #[cfg(windows)]
+    for p in candidates {
         let pb = PathBuf::from(p);
-        if pb.is_dir() {
+        if pb.is_dir() && !dirs.iter().any(|d: &PathBuf| d.eq_ignore_ascii_case(&pb)) {
             dirs.push(pb);
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+            for rel in [".vst3", ".vst"] {
+                let p = home.join(rel);
+                if p.is_dir() {
+                    dirs.push(p);
+                }
+            }
+        }
+        for p in [
+            "/usr/lib/vst3",
+            "/usr/local/lib/vst3",
+            "/usr/lib/vst",
+            "/usr/local/lib/vst",
+        ] {
+            let pb = PathBuf::from(p);
+            if pb.is_dir() {
+                dirs.push(pb);
+            }
         }
     }
     dirs
 }
 
-/// Checks if a file is a PE32+ (64-bit) Windows DLL exporting `VSTPluginMain` or `main`
-/// without loading it into memory.
+/// Checks if a file is a native-architecture VST2 DLL matching the host pointer width.
 pub fn is_vst2_pe64_dll(path: &Path) -> bool {
     let Ok(bytes) = fs::read(path) else {
         return false;
     };
-    pe64_exports_vst2(&bytes)
+    #[cfg(target_pointer_width = "64")]
+    {
+        pe64_exports_vst2(&bytes)
+    }
+    #[cfg(target_pointer_width = "32")]
+    {
+        pe32_exports_vst2(&bytes)
+    }
 }
 
 fn read_u16(b: &[u8], off: usize) -> Option<u16> {
@@ -55,8 +94,7 @@ fn rva_to_offset(bytes: &[u8], sec_table_off: usize, num_sections: usize, rva: u
     None
 }
 
-pub fn pe64_exports_vst2(bytes: &[u8]) -> bool {
-    // DOS header "MZ"
+fn pe_exports_vst2(bytes: &[u8], expected_magic: u16, num_rvas_off: usize, export_rva_off: usize) -> bool {
     if bytes.get(0..2) != Some(b"MZ") {
         return false;
     }
@@ -74,17 +112,16 @@ pub fn pe64_exports_vst2(bytes: &[u8]) -> bool {
         return false;
     };
     let opt_off = coff_off + 20;
-    // PE32+ magic = 0x020B (64-bit)
-    if read_u16(bytes, opt_off) != Some(0x020B) {
+    if read_u16(bytes, opt_off) != Some(expected_magic) {
         return false;
     }
-    let Some(num_rvas) = read_u32(bytes, opt_off + 108) else {
+    let Some(num_rvas) = read_u32(bytes, opt_off + num_rvas_off) else {
         return false;
     };
     if num_rvas < 1 {
         return false;
     }
-    let Some(export_rva) = read_u32(bytes, opt_off + 112) else {
+    let Some(export_rva) = read_u32(bytes, opt_off + export_rva_off) else {
         return false;
     };
     if export_rva == 0 {
@@ -122,19 +159,52 @@ pub fn pe64_exports_vst2(bytes: &[u8]) -> bool {
     false
 }
 
+/// Checks PE32+ (64-bit Windows) export table for `VSTPluginMain` or `main`.
+pub fn pe64_exports_vst2(bytes: &[u8]) -> bool {
+    pe_exports_vst2(bytes, 0x020B, 108, 112)
+}
+
+/// Checks PE32 (32-bit Windows) export table for `VSTPluginMain` or `main`.
+pub fn pe32_exports_vst2(bytes: &[u8]) -> bool {
+    pe_exports_vst2(bytes, 0x010B, 92, 96)
+}
+
+#[cfg(target_os = "linux")]
+fn is_elf64_so(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut f) = fs::File::open(path) else {
+        return false;
+    };
+    let mut hdr = [0u8; 20];
+    if f.read_exact(&mut hdr).is_err() {
+        return false;
+    }
+    // ELF magic, 64-bit class (2), little-endian (1), shared object (3)
+    hdr[0..4] == [0x7F, b'E', b'L', b'F'] && hdr[4] == 2 && hdr[5] == 1 && hdr[16] == 3
+}
+
 fn resolve_vst3_binary(bundle_path: &Path) -> Option<PathBuf> {
     if bundle_path.is_file() {
         return Some(bundle_path.to_path_buf());
     }
-    let x64_dir = bundle_path.join("Contents").join("x86_64-win");
-    if x64_dir.is_dir() {
-        if let Ok(entries) = fs::read_dir(&x64_dir) {
+    #[cfg(all(windows, target_pointer_width = "64"))]
+    let (arch_dir, bin_ext) = ("x86_64-win", "vst3");
+    #[cfg(all(windows, target_pointer_width = "32"))]
+    let (arch_dir, bin_ext) = ("x86-win", "vst3");
+    #[cfg(target_os = "linux")]
+    let (arch_dir, bin_ext) = ("x86_64-linux", "so");
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let (arch_dir, bin_ext) = ("x86_64-win", "vst3");
+
+    let target_dir = bundle_path.join("Contents").join(arch_dir);
+    if target_dir.is_dir() {
+        if let Ok(entries) = fs::read_dir(&target_dir) {
             for entry in entries.flatten() {
                 let p = entry.path();
                 if p.is_file()
                     && p.extension()
                         .and_then(|e| e.to_str())
-                        .is_some_and(|e| e.eq_ignore_ascii_case("vst3"))
+                        .is_some_and(|e| e.eq_ignore_ascii_case(bin_ext))
                 {
                     return Some(p);
                 }
@@ -173,7 +243,6 @@ fn walk_dir(dir: &Path, seen: &mut HashSet<String>, out: &mut Vec<PluginDescript
                     });
                 }
             }
-            // Don't recurse inside a .vst3 bundle directory.
             continue;
         }
 
@@ -182,7 +251,27 @@ fn walk_dir(dir: &Path, seen: &mut HashSet<String>, out: &mut Vec<PluginDescript
             continue;
         }
 
+        #[cfg(windows)]
         if ext.as_deref() == Some("dll") && is_vst2_pe64_dll(&path) {
+            let key = path.to_string_lossy().to_ascii_lowercase();
+            if seen.insert(key) {
+                let name = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("VST2 Plugin")
+                    .to_string();
+                out.push(PluginDescriptor {
+                    id: format!("vst2:{}", path.to_string_lossy()),
+                    name,
+                    vendor: "VST2".to_string(),
+                    format: PluginFormat::Vst2,
+                    path: path.to_string_lossy().to_string(),
+                });
+            }
+        }
+
+        #[cfg(target_os = "linux")]
+        if ext.as_deref() == Some("so") && is_elf64_so(&path) {
             let key = path.to_string_lossy().to_ascii_lowercase();
             if seen.insert(key) {
                 let name = path

@@ -3,7 +3,8 @@
 //! split component/controller plugins.
 
 use crate::types::{
-    HostedPlugin, PluginError, PluginFormat, SavedPluginState, MAX_PROCESS_FRAMES,
+    HostedPlugin, NativeWindowHandle, PluginError, PluginFormat, SavedPluginState,
+    MAX_PROCESS_FRAMES,
 };
 use libloading::{Library, Symbol};
 use parking_lot::Mutex;
@@ -12,7 +13,6 @@ use std::path::Path;
 use std::ptr;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
-use windows_sys::Win32::Foundation::HWND;
 
 const K_RESULT_OK: i32 = 0;
 const E_NOINTERFACE: i32 = -2147467262; // 0x80004002
@@ -722,8 +722,13 @@ impl Vst3Plugin {
                 msg: e.to_string(),
             })?;
 
+            #[cfg(windows)]
             if let Ok(init_dll) = lib.get::<unsafe extern "C" fn() -> bool>(b"InitDll\0") {
                 let _ = init_dll();
+            }
+            #[cfg(target_os = "linux")]
+            if let Ok(mod_entry) = lib.get::<unsafe extern "C" fn(*mut c_void) -> bool>(b"ModuleEntry\0") {
+                let _ = mod_entry(ptr::null_mut());
             }
 
             let get_factory: Symbol<unsafe extern "C" fn() -> *mut c_void> = lib
@@ -1202,7 +1207,7 @@ impl HostedPlugin for Vst3Plugin {
         }
     }
 
-    unsafe fn open_editor(&mut self, hwnd: HWND) -> Result<(i32, i32), PluginError> {
+    unsafe fn open_editor(&mut self, hwnd: NativeWindowHandle) -> Result<(i32, i32), PluginError> {
         if self.controller.is_null() {
             return Err(PluginError::NoEditor);
         }
@@ -1219,7 +1224,13 @@ impl HostedPlugin for Vst3Plugin {
         let size = self.editor_size().unwrap_or((640, 400));
         let attached: unsafe extern "system" fn(*mut c_void, *mut c_void, *const c_char) -> i32 =
             vtbl_fn(self.view, 4);
-        let hr = attached(self.view, hwnd as *mut c_void, c"HWND".as_ptr());
+        #[cfg(windows)]
+        let platform_type = c"HWND";
+        #[cfg(target_os = "linux")]
+        let platform_type = c"X11EmbedWindowID";
+        #[cfg(not(any(windows, target_os = "linux")))]
+        let platform_type = c"HWND";
+        let hr = attached(self.view, hwnd as *mut c_void, platform_type.as_ptr());
         if hr != K_RESULT_OK {
             com_release(self.view);
             self.view = ptr::null_mut();
@@ -1266,8 +1277,13 @@ impl Drop for Vst3Plugin {
             com_release(self.component);
             com_release(self.factory);
 
+            #[cfg(windows)]
             if let Ok(exit_dll) = self.lib.get::<unsafe extern "C" fn() -> bool>(b"ExitDll\0") {
                 let _ = exit_dll();
+            }
+            #[cfg(target_os = "linux")]
+            if let Ok(mod_exit) = self.lib.get::<unsafe extern "C" fn() -> bool>(b"ModuleExit\0") {
+                let _ = mod_exit();
             }
             // Keep host_app and comp_handler dropped automatically after plugin COM teardown.
             let _ = (&self.host_app, &self.comp_handler);

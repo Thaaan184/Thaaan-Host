@@ -1,4 +1,4 @@
-//! Raw Windows x64 COM vtable definitions for Steinberg IASIO.
+//! Raw Windows COM vtable definitions for Steinberg IASIO (x64 `C` and x86 `thiscall`).
 
 use std::ffi::{c_char, c_void};
 use windows_sys::core::GUID;
@@ -85,6 +85,54 @@ pub struct IAsio {
 }
 
 /// Exact Steinberg ASIO SDK `IASIO` vtable ordering (`IUnknown` + 21 methods).
+/// On 32-bit Windows (`x86`), Steinberg IASIO methods use `thiscall`.
+#[cfg(target_arch = "x86")]
+#[repr(C)]
+pub struct IAsioVtbl {
+    pub query_interface:
+        unsafe extern "system" fn(*mut IAsio, *const GUID, *mut *mut c_void) -> i32,
+    pub add_ref: unsafe extern "system" fn(*mut IAsio) -> u32,
+    pub release: unsafe extern "system" fn(*mut IAsio) -> u32,
+    pub init: unsafe extern "thiscall" fn(*mut IAsio, sys_handle: *mut c_void) -> i32,
+    pub get_driver_name: unsafe extern "thiscall" fn(*mut IAsio, name: *mut c_char),
+    pub get_driver_version: unsafe extern "thiscall" fn(*mut IAsio) -> i32,
+    pub get_error_message: unsafe extern "thiscall" fn(*mut IAsio, msg: *mut c_char),
+    pub start: unsafe extern "thiscall" fn(*mut IAsio) -> i32,
+    pub stop: unsafe extern "thiscall" fn(*mut IAsio) -> i32,
+    pub get_channels:
+        unsafe extern "thiscall" fn(*mut IAsio, num_in: *mut i32, num_out: *mut i32) -> i32,
+    pub get_latencies:
+        unsafe extern "thiscall" fn(*mut IAsio, in_latency: *mut i32, out_latency: *mut i32) -> i32,
+    pub get_buffer_size: unsafe extern "thiscall" fn(
+        *mut IAsio,
+        min_size: *mut i32,
+        max_size: *mut i32,
+        preferred_size: *mut i32,
+        granularity: *mut i32,
+    ) -> i32,
+    pub can_sample_rate: unsafe extern "thiscall" fn(*mut IAsio, sample_rate: f64) -> i32,
+    pub get_sample_rate: unsafe extern "thiscall" fn(*mut IAsio, sample_rate: *mut f64) -> i32,
+    pub set_sample_rate: unsafe extern "thiscall" fn(*mut IAsio, sample_rate: f64) -> i32,
+    pub get_clock_sources:
+        unsafe extern "thiscall" fn(*mut IAsio, clocks: *mut c_void, num_sources: *mut i32) -> i32,
+    pub set_clock_source: unsafe extern "thiscall" fn(*mut IAsio, reference: i32) -> i32,
+    pub get_sample_position:
+        unsafe extern "thiscall" fn(*mut IAsio, s_pos: *mut i64, t_stamp: *mut i64) -> i32,
+    pub get_channel_info: unsafe extern "thiscall" fn(*mut IAsio, info: *mut AsioChannelInfo) -> i32,
+    pub create_buffers: unsafe extern "thiscall" fn(
+        *mut IAsio,
+        buffer_infos: *mut AsioBufferInfo,
+        num_channels: i32,
+        buffer_size: i32,
+        callbacks: *mut AsioCallbacks,
+    ) -> i32,
+    pub dispose_buffers: unsafe extern "thiscall" fn(*mut IAsio) -> i32,
+    pub control_panel: unsafe extern "thiscall" fn(*mut IAsio) -> i32,
+    pub future: unsafe extern "thiscall" fn(*mut IAsio, selector: i32, opt: *mut c_void) -> i32,
+    pub output_ready: unsafe extern "thiscall" fn(*mut IAsio) -> i32,
+}
+
+#[cfg(not(target_arch = "x86"))]
 #[repr(C)]
 pub struct IAsioVtbl {
     pub query_interface:

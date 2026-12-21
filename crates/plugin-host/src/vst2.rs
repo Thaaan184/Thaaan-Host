@@ -1,13 +1,13 @@
 //! Windows x64 VST 2.4 plugin loader supporting chunks, params, aux buffers, and Win32 editors.
 
 use crate::types::{
-    HostedPlugin, PluginError, PluginFormat, SavedPluginState, MAX_PROCESS_FRAMES,
+    HostedPlugin, NativeWindowHandle, PluginError, PluginFormat, SavedPluginState,
+    MAX_PROCESS_FRAMES,
 };
 use libloading::{Library, Symbol};
 use std::ffi::{c_char, c_void, CStr};
 use std::path::Path;
 use std::ptr;
-use windows_sys::Win32::Foundation::HWND;
 
 const K_EFFECT_MAGIC: i32 = 0x5673_7450; // 'VstP'
 const EFF_FLAGS_HAS_EDITOR: i32 = 1 << 0;
@@ -464,7 +464,7 @@ impl HostedPlugin for Vst2Plugin {
         }
     }
 
-    unsafe fn open_editor(&mut self, hwnd: HWND) -> Result<(i32, i32), PluginError> {
+    unsafe fn open_editor(&mut self, hwnd: NativeWindowHandle) -> Result<(i32, i32), PluginError> {
         if !self.has_editor() {
             return Err(PluginError::NoEditor);
         }

@@ -1,4 +1,4 @@
-//! Multi-strip real-time plugin rack with lock-free/try_lock audio processing and JSON persistence.
+//! Multi-strip real-time plugin rack with per-strip Auto-Sleep DSP, zero-copy 1-plugin fast path, and JSON persistence.
 
 use crate::editor_window::EditorWindowManager;
 use crate::types::{
@@ -12,10 +12,14 @@ use base64::Engine;
 use parking_lot::Mutex;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 
 static NEXT_SLOT_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// ~`-96.5 dBFS` threshold below which audio is treated as silence for Auto-Sleep DSP.
+const SILENCE_THRESHOLD: f32 = 1.5e-5;
+const AUTO_SLEEP_SECONDS: f32 = 3.0;
 
 pub struct LoadedSlot {
     pub id: String,
@@ -52,7 +56,12 @@ impl ScratchPair {
 pub struct AudioRack {
     strips: [Mutex<StripRack>; STRIP_COUNT],
     scratch: [Mutex<ScratchPair>; STRIP_COUNT],
+    strip_auto_sleep: [AtomicBool; STRIP_COUNT],
+    strip_sleeping: [AtomicBool; STRIP_COUNT],
+    strip_silent_samples: [AtomicU32; STRIP_COUNT],
     bypass_all: AtomicBool,
+    language: Mutex<Option<String>>,
+    onboarding_done: AtomicBool,
     custom_scan_dirs: Mutex<Vec<String>>,
     sample_rate: Mutex<f64>,
     config_path: PathBuf,
@@ -71,8 +80,27 @@ pub fn instantiate_plugin(
     }
 }
 
+#[inline]
+fn buffer_peak(l: &[f32], r: &[f32]) -> f32 {
+    let mut peak = 0.0f32;
+    for &x in l {
+        let a = x.abs();
+        if a > peak {
+            peak = a;
+        }
+    }
+    for &x in r {
+        let a = x.abs();
+        if a > peak {
+            peak = a;
+        }
+    }
+    peak
+}
+
 impl AudioRack {
     pub fn new(config_path: Option<PathBuf>, sample_rate: f64) -> Self {
+        let defaults = HostConfig::default();
         Self {
             strips: [
                 Mutex::new(StripRack { slots: Vec::new() }),
@@ -84,8 +112,25 @@ impl AudioRack {
                 Mutex::new(ScratchPair::new()),
                 Mutex::new(ScratchPair::new()),
             ],
+            strip_auto_sleep: [
+                AtomicBool::new(defaults.strips[0].auto_sleep),
+                AtomicBool::new(defaults.strips[1].auto_sleep),
+                AtomicBool::new(defaults.strips[2].auto_sleep),
+            ],
+            strip_sleeping: [
+                AtomicBool::new(false),
+                AtomicBool::new(false),
+                AtomicBool::new(false),
+            ],
+            strip_silent_samples: [
+                AtomicU32::new(0),
+                AtomicU32::new(0),
+                AtomicU32::new(0),
+            ],
             bypass_all: AtomicBool::new(false),
-            custom_scan_dirs: Mutex::new(HostConfig::default().custom_scan_dirs),
+            language: Mutex::new(defaults.language),
+            onboarding_done: AtomicBool::new(defaults.onboarding_done),
+            custom_scan_dirs: Mutex::new(defaults.custom_scan_dirs),
             sample_rate: Mutex::new(sample_rate.max(8_000.0)),
             config_path: config_path.unwrap_or_else(default_config_path),
             editors: EditorWindowManager::new(None),
@@ -98,6 +143,24 @@ impl AudioRack {
 
     pub fn config_path(&self) -> &Path {
         &self.config_path
+    }
+
+    pub fn language(&self) -> Option<String> {
+        self.language.lock().clone()
+    }
+
+    pub fn set_language(&self, lang: Option<String>) {
+        *self.language.lock() = lang;
+        let _ = self.save_config();
+    }
+
+    pub fn onboarding_done(&self) -> bool {
+        self.onboarding_done.load(Ordering::Acquire)
+    }
+
+    pub fn set_onboarding_done(&self, done: bool) {
+        self.onboarding_done.store(done, Ordering::Release);
+        let _ = self.save_config();
     }
 
     pub fn custom_scan_dirs(&self) -> Vec<String> {
@@ -118,6 +181,33 @@ impl AudioRack {
         let _ = self.save_config();
     }
 
+    pub fn strip_auto_sleep(&self, strip_index: usize) -> bool {
+        if strip_index >= STRIP_COUNT {
+            return false;
+        }
+        self.strip_auto_sleep[strip_index].load(Ordering::Acquire)
+    }
+
+    pub fn set_strip_auto_sleep(&self, strip_index: usize, enabled: bool) {
+        if strip_index >= STRIP_COUNT {
+            return;
+        }
+        self.strip_auto_sleep[strip_index].store(enabled, Ordering::Release);
+        if !enabled {
+            self.strip_silent_samples[strip_index].store(0, Ordering::Release);
+            self.strip_sleeping[strip_index].store(false, Ordering::Release);
+        }
+        let _ = self.save_config();
+    }
+
+    pub fn strip_sleeping_states(&self) -> [bool; STRIP_COUNT] {
+        [
+            self.strip_sleeping[0].load(Ordering::Relaxed),
+            self.strip_sleeping[1].load(Ordering::Relaxed),
+            self.strip_sleeping[2].load(Ordering::Relaxed),
+        ]
+    }
+
     pub fn add_plugin(
         &self,
         strip_index: usize,
@@ -128,12 +218,11 @@ impl AudioRack {
     ) -> Result<PluginSlotConfig, PluginError> {
         if strip_index >= STRIP_COUNT {
             return Err(PluginError::InitFailed(format!(
-                "Strip index di luar jangkauan: {strip_index}"
+                "Strip index out of range: {strip_index}"
             )));
         }
         let sr = *self.sample_rate.lock();
-        let mut instance =
-            instantiate_plugin(desc.format, &desc.path, sr, MAX_PROCESS_FRAMES)?;
+        let mut instance = instantiate_plugin(desc.format, &desc.path, sr, MAX_PROCESS_FRAMES)?;
         if let Some(st) = saved_state {
             let _ = instance.load_state(st);
         }
@@ -162,6 +251,8 @@ impl AudioRack {
             plugin: Arc::new(Mutex::new(instance)),
         });
         self.strips[strip_index].lock().slots.push(slot);
+        self.strip_silent_samples[strip_index].store(0, Ordering::Release);
+        self.strip_sleeping[strip_index].store(false, Ordering::Release);
         let _ = self.save_config();
         Ok(slot_cfg)
     }
@@ -196,6 +287,8 @@ impl AudioRack {
             }
         };
         if found {
+            self.strip_silent_samples[strip_index].store(0, Ordering::Release);
+            self.strip_sleeping[strip_index].store(false, Ordering::Release);
             let _ = self.save_config();
         }
         found
@@ -227,27 +320,29 @@ impl AudioRack {
 
     pub fn open_plugin_editor(&self, strip_index: usize, slot_id: &str) -> Result<(), PluginError> {
         if strip_index >= STRIP_COUNT {
-            return Err(PluginError::InitFailed("Strip index invalid".to_string()));
+            return Err(PluginError::InitFailed("Invalid strip index".to_string()));
         }
         let (title, plugin) = {
             let strip = self.strips[strip_index].lock();
             let Some(slot) = strip.slots.iter().find(|s| s.id == slot_id) else {
-                return Err(PluginError::InitFailed("Slot plugin tidak ditemukan".to_string()));
+                return Err(PluginError::InitFailed("Plugin slot not found".to_string()));
             };
             (
                 format!("Strip {} - {}", strip_index + 1, slot.name),
                 slot.plugin.clone(),
             )
         };
-        self.editors
-            .open_editor(slot_id.to_string(), title, plugin)
+        self.editors.open_editor(slot_id.to_string(), title, plugin)
     }
 
-    /// Processes a single strip block using `try_lock()` so the ASIO callback never blocks.
+    /// Processes a single strip block using `try_lock()` so the real-time callback never blocks.
+    /// Skips DSP completely when `insert_active == false` or when per-strip Auto-Sleep is engaged.
+    #[allow(clippy::too_many_arguments)]
     pub fn process_strip(
         &self,
         strip_index: usize,
         sample_rate: f32,
+        insert_active: bool,
         in_l: &[f32],
         in_r: &[f32],
         out_l: &mut [f32],
@@ -263,7 +358,15 @@ impl AudioRack {
             return;
         }
 
+        if !insert_active {
+            self.strip_sleeping[strip_index].store(true, Ordering::Relaxed);
+            out_l[..frames].copy_from_slice(&in_l[..frames]);
+            out_r[..frames].copy_from_slice(&in_r[..frames]);
+            return;
+        }
+
         if self.bypass_all.load(Ordering::Acquire) {
+            self.strip_sleeping[strip_index].store(false, Ordering::Relaxed);
             out_l[..frames].copy_from_slice(&in_l[..frames]);
             out_r[..frames].copy_from_slice(&in_r[..frames]);
             return;
@@ -276,57 +379,121 @@ impl AudioRack {
         };
 
         if strip.slots.is_empty() {
+            self.strip_sleeping[strip_index].store(false, Ordering::Relaxed);
             out_l[..frames].copy_from_slice(&in_l[..frames]);
             out_r[..frames].copy_from_slice(&in_r[..frames]);
             return;
         }
 
-        let Some(mut sc) = self.scratch[strip_index].try_lock() else {
-            out_l[..frames].copy_from_slice(&in_l[..frames]);
-            out_r[..frames].copy_from_slice(&in_r[..frames]);
-            return;
+        let auto_sleep = self.strip_auto_sleep[strip_index].load(Ordering::Relaxed);
+        let in_peak = if auto_sleep {
+            buffer_peak(&in_l[..frames], &in_r[..frames])
+        } else {
+            1.0
         };
 
-        let _ = sample_rate;
-        sc.l_a[..frames].copy_from_slice(&in_l[..frames]);
-        sc.r_a[..frames].copy_from_slice(&in_r[..frames]);
-        let mut read_a = true;
-
-        for slot in &strip.slots {
-            if slot.bypassed.load(Ordering::Acquire) {
-                if let Some(mut plugin) = slot.plugin.try_lock() {
-                    plugin.flush_pending_params();
-                }
-                continue;
+        if auto_sleep {
+            if in_peak > SILENCE_THRESHOLD {
+                self.strip_silent_samples[strip_index].store(0, Ordering::Relaxed);
+                self.strip_sleeping[strip_index].store(false, Ordering::Relaxed);
+            } else if self.strip_sleeping[strip_index].load(Ordering::Relaxed) {
+                out_l[..frames].copy_from_slice(&in_l[..frames]);
+                out_r[..frames].copy_from_slice(&in_r[..frames]);
+                return;
             }
-            let Some(mut plugin) = slot.plugin.try_lock() else {
-                continue;
-            };
-            let s = &mut *sc;
-            if read_a {
-                plugin.process_stereo(
-                    &s.l_a[..frames],
-                    &s.r_a[..frames],
-                    &mut s.l_b[..frames],
-                    &mut s.r_b[..frames],
-                );
-            } else {
-                plugin.process_stereo(
-                    &s.l_b[..frames],
-                    &s.r_b[..frames],
-                    &mut s.l_a[..frames],
-                    &mut s.r_a[..frames],
-                );
-            }
-            read_a = !read_a;
         }
 
-        if read_a {
-            out_l[..frames].copy_from_slice(&sc.l_a[..frames]);
-            out_r[..frames].copy_from_slice(&sc.r_a[..frames]);
+        // Count active (non-bypassed) slots for zero-copy single-plugin fast path.
+        let mut active_count = 0usize;
+        let mut single_idx = 0usize;
+        for (i, slot) in strip.slots.iter().enumerate() {
+            if !slot.bypassed.load(Ordering::Acquire) {
+                active_count += 1;
+                single_idx = i;
+            } else if let Some(mut plugin) = slot.plugin.try_lock() {
+                plugin.flush_pending_params();
+            }
+        }
+
+        if active_count == 0 {
+            self.strip_sleeping[strip_index].store(false, Ordering::Relaxed);
+            out_l[..frames].copy_from_slice(&in_l[..frames]);
+            out_r[..frames].copy_from_slice(&in_r[..frames]);
+            return;
+        }
+
+        if active_count == 1 {
+            if let Some(mut plugin) = strip.slots[single_idx].plugin.try_lock() {
+                plugin.process_stereo(
+                    &in_l[..frames],
+                    &in_r[..frames],
+                    &mut out_l[..frames],
+                    &mut out_r[..frames],
+                );
+            } else {
+                out_l[..frames].copy_from_slice(&in_l[..frames]);
+                out_r[..frames].copy_from_slice(&in_r[..frames]);
+                return;
+            }
         } else {
-            out_l[..frames].copy_from_slice(&sc.l_b[..frames]);
-            out_r[..frames].copy_from_slice(&sc.r_b[..frames]);
+            let Some(mut sc) = self.scratch[strip_index].try_lock() else {
+                out_l[..frames].copy_from_slice(&in_l[..frames]);
+                out_r[..frames].copy_from_slice(&in_r[..frames]);
+                return;
+            };
+
+            sc.l_a[..frames].copy_from_slice(&in_l[..frames]);
+            sc.r_a[..frames].copy_from_slice(&in_r[..frames]);
+            let mut read_a = true;
+
+            for slot in &strip.slots {
+                if slot.bypassed.load(Ordering::Acquire) {
+                    continue;
+                }
+                let Some(mut plugin) = slot.plugin.try_lock() else {
+                    continue;
+                };
+                let s = &mut *sc;
+                if read_a {
+                    plugin.process_stereo(
+                        &s.l_a[..frames],
+                        &s.r_a[..frames],
+                        &mut s.l_b[..frames],
+                        &mut s.r_b[..frames],
+                    );
+                } else {
+                    plugin.process_stereo(
+                        &s.l_b[..frames],
+                        &s.r_b[..frames],
+                        &mut s.l_a[..frames],
+                        &mut s.r_a[..frames],
+                    );
+                }
+                read_a = !read_a;
+            }
+
+            if read_a {
+                out_l[..frames].copy_from_slice(&sc.l_a[..frames]);
+                out_r[..frames].copy_from_slice(&sc.r_a[..frames]);
+            } else {
+                out_l[..frames].copy_from_slice(&sc.l_b[..frames]);
+                out_r[..frames].copy_from_slice(&sc.r_b[..frames]);
+            }
+        }
+
+        if auto_sleep && in_peak <= SILENCE_THRESHOLD {
+            let out_peak = buffer_peak(&out_l[..frames], &out_r[..frames]);
+            if out_peak <= SILENCE_THRESHOLD {
+                let threshold_samples = (sample_rate.max(8_000.0) * AUTO_SLEEP_SECONDS) as u32;
+                let prev = self.strip_silent_samples[strip_index]
+                    .fetch_add(frames as u32, Ordering::Relaxed);
+                if prev.saturating_add(frames as u32) >= threshold_samples {
+                    self.strip_sleeping[strip_index].store(true, Ordering::Relaxed);
+                }
+            } else {
+                // Keep DSP awake while reverb/delay tails are still audible.
+                self.strip_silent_samples[strip_index].store(0, Ordering::Relaxed);
+            }
         }
     }
 
@@ -334,14 +501,17 @@ impl AudioRack {
         let mut strips = [
             crate::types::StripConfig {
                 index: 0,
+                auto_sleep: self.strip_auto_sleep[0].load(Ordering::Acquire),
                 plugins: Vec::new(),
             },
             crate::types::StripConfig {
                 index: 1,
+                auto_sleep: self.strip_auto_sleep[1].load(Ordering::Acquire),
                 plugins: Vec::new(),
             },
             crate::types::StripConfig {
                 index: 2,
+                auto_sleep: self.strip_auto_sleep[2].load(Ordering::Acquire),
                 plugins: Vec::new(),
             },
         ];
@@ -368,6 +538,8 @@ impl AudioRack {
         }
 
         HostConfig {
+            language: self.language.lock().clone(),
+            onboarding_done: self.onboarding_done.load(Ordering::Acquire),
             custom_scan_dirs: self.custom_scan_dirs.lock().clone(),
             bypass_all: self.bypass_all.load(Ordering::Acquire),
             strips,
@@ -378,14 +550,17 @@ impl AudioRack {
         let mut strips = [
             crate::types::StripConfig {
                 index: 0,
+                auto_sleep: self.strip_auto_sleep[0].load(Ordering::Acquire),
                 plugins: Vec::new(),
             },
             crate::types::StripConfig {
                 index: 1,
+                auto_sleep: self.strip_auto_sleep[1].load(Ordering::Acquire),
                 plugins: Vec::new(),
             },
             crate::types::StripConfig {
                 index: 2,
+                auto_sleep: self.strip_auto_sleep[2].load(Ordering::Acquire),
                 plugins: Vec::new(),
             },
         ];
@@ -408,6 +583,8 @@ impl AudioRack {
         }
 
         HostConfig {
+            language: self.language.lock().clone(),
+            onboarding_done: self.onboarding_done.load(Ordering::Acquire),
             custom_scan_dirs: self.custom_scan_dirs.lock().clone(),
             bypass_all: self.bypass_all.load(Ordering::Acquire),
             strips,
@@ -431,11 +608,15 @@ impl AudioRack {
         }
         let text = fs::read_to_string(&self.config_path)?;
         let cfg: HostConfig = serde_json::from_str(&text)?;
+        *self.language.lock() = cfg.language;
+        self.onboarding_done
+            .store(cfg.onboarding_done, Ordering::Release);
         *self.custom_scan_dirs.lock() = cfg.custom_scan_dirs;
         self.bypass_all.store(cfg.bypass_all, Ordering::Release);
 
         let sr = *self.sample_rate.lock();
         for (idx, strip_cfg) in cfg.strips.iter().enumerate() {
+            self.strip_auto_sleep[idx].store(strip_cfg.auto_sleep, Ordering::Release);
             for slot_cfg in &strip_cfg.plugins {
                 let state = SavedPluginState {
                     state_bytes: slot_cfg
@@ -474,6 +655,11 @@ impl AudioRack {
             }
         }
         Ok(warnings)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn strips_mut_for_test(&self, strip_index: usize, slot: Arc<LoadedSlot>) {
+        self.strips[strip_index].lock().slots.push(slot);
     }
 
     pub fn shutdown(&self) {

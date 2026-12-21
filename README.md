@@ -1,106 +1,83 @@
 # Thaaan Host
 
-Host plugin VST2 dan VST3 ringan berbasis Rust dan Tauri v2 untuk Windows 10/11 64-bit. Aplikasi ini menghubungkan jalur `Voicemeeter Insert Virtual ASIO` agar setiap strip input di Voicemeeter Banana maupun Potato dapat menjalankan rantai efeknya sendiri tanpa harus membuka DAW.
+Host plugin VST2 dan VST3 ringan yang ditulis dengan 100% Pure Rust untuk Windows 64-bit, Windows 32-bit, serta Linux (PipeWire/JACK). Aplikasi ini berjalan memakai `winit`, `softbuffer`, `tiny-skia`, dan `ab_glyph`. Tanpa WebView2, Chromium, maupun Node.js, pemakaian memorinya jauh lebih rendah daripada host berbasis browser.
 
 ![Tampilan Thaaan Host](docs/assets/thaaan-host-ui.png)
 
-## Prasyarat
+## Keunggulan Utama (v1.3.0)
 
-Sebelum memulai pemasangan, pastikan perangkat Anda memenuhi beberapa kebutuhan dasar berikut:
+- **100% Pure Rust tanpa WebView2:** Seluruh antarmuka Industrial Hardware Rack dirender langsung ke buffer piksel ringan. Saat jendela ditutup ke *system tray*, aplikasi menghancurkan jendela itu beserta cache font dan buffer pikselnya sehingga tidak ada beban render di latar belakang, sementara audio tetap mengalir.
+- **Panduan Setup Interaktif 4 Langkah (Bilingual ID / EN):** Saat pertama kali dibuka, pengguna langsung memilih **Bahasa Indonesia** atau **English**. Setelah pilihan bahasa itu tersimpan, panduan memeriksa kondisi audio lalu membantu memilih input aktif untuk disambungkan dalam satu klik tanpa mengubah EQ, Gain, Comp, Gate, ataupun routing bawaan.
+- **Auto-Sleep DSP Per Strip:** Setiap input (`1-2`, `3-4`, `5-6`) punya tombol **`SLEEP`** terpisah di bar routing. Input mikrofon utama dapat dibiarkan hidup terus, sedangkan input gitar yang hening lebih dari tiga detik (`< -96,5 dBFS`) akan tertidur otomatis lalu bangun kembali pada sampel pertama saat sinyal masuk.
+- **Jalur Audio Lintas Platform:** Di Windows, backend memakai `Voicemeeter Insert Virtual ASIO` untuk biner 64-bit maupun 32-bit (termasuk `thiscall` ABI pada `x86`). Di Linux, audio masuk lewat `libjack.so.0` dan `pw-link` untuk PipeWire atau JACK.
 
-- Sistem operasi Windows 10 atau Windows 11 arsitektur 64-bit.
-- **Voicemeeter Banana** atau **Voicemeeter Potato** sudah terpasang. Edisi Voicemeeter Standard belum menyertakan driver `Voicemeeter Insert Virtual ASIO`.
-- Tutup host ASIO insert lain yang mungkin sedang berjalan (misalnya Light Host, Cantabile, Carla, atau LiveProfessor), karena driver insert Voicemeeter hanya menerima satu koneksi aktif dalam satu waktu.
+## Perbandingan Performa (v1.2.1 vs v1.3.0)
 
-## Langkah 1: Instalasi Thaaan Host
+Angka di bawah ini diukur langsung pada PC Windows dengan **Voicemeeter Banana** aktif serta satu instance `RNNoise` dan dua instance `Thaaan Amp` terpasang.
 
-Unduh paket rilis terbaru dari halaman [Releases](https://github.com/Thaaan184/Thaaan-Host/releases) sesuai kebutuhan pemasangan Anda.
+| Metrik | v1.2.1 (Tauri / WebView2) | v1.3.0 (Pure Rust) | Perubahan |
+|---|---|---|---|
+| RAM Working Set (di *system tray*) | 410,52 MB | 6,11 MB | Turun 98,5% |
+| RAM Private (di *system tray*) | 273,05 MB | 10,88 MB | Turun 96,0% |
+| Pemakaian CPU (di *system tray*) | 3,20% | 0,39% | Turun 87,8% |
+| RAM saat jendela terbuka (WS / Private) | Tidak diukur terpisah | 29,64 MB / 15,46 MB | Ringan |
+| Pemakaian CPU saat jendela terbuka | Tidak diukur terpisah | 0,98% | Rendah |
+| Jumlah proses aktif | 7 proses (6 `msedgewebview2.exe`) | 1 proses | Tunggal |
+| Ukuran biner `ThaaanHost.exe` (x64) | 9,19 MB | 1,56 MB | Turun 83,0% |
 
-| Berkas | Cara Pakai | Keterangan |
+Hasil pemakaian memori itu akan sedikit berbeda tergantung jenis dan jumlah plugin VST2 atau VST3 yang Anda muat.
+
+## Dukungan Platform dan Unduhan
+
+Unduh berkas sesuai sistem operasi Anda dari halaman [Releases](https://github.com/Thaaan184/Thaaan-Host/releases).
+
+| Platform | Berkas | Catatan |
 |---|---|---|
-| `Thaaan-Host-v1.2.1-x64-setup.exe` | Jalankan wizard instalasi | Pilihan paling praktis. Terpasang per pengguna tanpa hak administrator dan muncul di Start Menu. |
-| `Thaaan-Host-v1.2.1-x64.msi` | Jalankan Windows Installer | Cocok untuk pemasangan tingkat sistem atau pengelolaan paket standar Windows. |
-| `Thaaan-Host-v1.2.1-win64-portable.zip` | Ekstrak ke folder permanen lalu jalankan `ThaaanHost.exe` | Tidak menulis entri instalasi ke Windows. Hindari mengekstrak ke folder sementara. |
+| Windows 64-bit (Installer) | `Thaaan-Host-v1.3.0-win64-setup.exe` | Tanpa izin admin, otomatis menawarkan pembukaan Panduan Setup setelah selesai. |
+| Windows 64-bit (Portabel) | `Thaaan-Host-v1.3.0-win64-portable.zip` | Ekstrak ke folder permanen lalu jalankan `ThaaanHost.exe`. |
+| Windows 32-bit (Installer) | `Thaaan-Host-v1.3.0-win32-setup.exe` | Khusus Windows 32-bit atau plugin VST2/VST3 32-bit (`x86-win`). |
+| Windows 32-bit (Portabel) | `Thaaan-Host-v1.3.0-win32-portable.zip` | Memakai `VoicemeeterRemote.dll` dan `vbvmins_asiodriver.dll` (`WOW6432Node`). |
+| Linux 64-bit (Debian/Ubuntu) | `Thaaan-Host-v1.3.0-linux-x86_64.deb` | Terhubung ke PipeWire (`pipewire-jack`) atau JACK2. |
+| Linux 64-bit (Portabel) | `Thaaan-Host-v1.3.0-linux-x86_64.tar.gz` | Jalankan `./install.sh` untuk memasang ke `~/.local/bin`. |
 
-Setelah aplikasi terbuka, jendela utama akan menampilkan tiga strip kanal insert (`1-2`, `3-4`, dan `5-6`). Pengaturan dan state plugin tersimpan otomatis di `%APPDATA%\ThaaanHost\config.json`.
+## Catatan Kompatibilitas
 
-## Langkah 2: Auto-Integrate Voicemeeter
+- **Windows:** Pasang **Voicemeeter Banana** atau **Voicemeeter Potato**, karena edisi Standard tidak menyertakan driver `Voicemeeter Insert Virtual ASIO`. Tutup host insert lain (seperti Light Host atau Cantabile) sebab driver itu hanya melayani satu aplikasi aktif pada satu waktu.
+- **Linux:** Voicemeeter hanya tersedia di Windows karena bergantung pada driver kernel Windows. Di Linux, aplikasi ini terhubung langsung ke **PipeWire** lewat lapisan `pipewire-jack` (`libjack.so.0`) serta memakai `pw-link` untuk menyambungkan input mikrofon atau gitar secara otomatis. Pastikan plugin VST3 Linux memakai struktur `Contents/x86_64-linux/*.so`.
 
-Anda tidak perlu mengklik patch insert satu per satu di menu Voicemeeter. Fitur `Setup` di Thaaan Host memeriksa kondisi koneksi secara langsung lalu mengaktifkan jalur tersebut untuk Anda.
+## Panduan Langkah demi Langkah
 
-1. Pastikan perangkat input fisik (mikrofon, line-in gitar, atau audio interface) sudah dipilih pada strip Voicemeeter Banana atau Potato Anda.
-2. Di pojok kanan atas Thaaan Host, klik tombol **Setup**. Tombol ini diberi garis tepi amber ketika Voicemeeter atau ASIO belum tersambung.
-3. Periksa tiga baris diagnostik di bagian atas dialog:
-   - **Voicemeeter:** Menampilkan status instalasi dan edisi aktif (`Banana` atau `Potato`), termasuk tombol **Launch** bila aplikasi belum dibuka.
-   - **Insert Virtual ASIO:** Memeriksa kesiapan driver dan segera memunculkan peringatan bila ada host lain yang masih menahan kunci tunggal ASIO.
-   - **VST3 Extensions:** Menampilkan jalur standar `C:\Program Files\Common Files\VST3` serta status keberadaan plugin `Thaaan Amp`.
-4. Pada daftar **Patch Insert Lines**, centang strip input (`1-2`, `3-4`, atau `5-6`) yang ingin dilewatkan melalui rantai plugin. Aplikasi otomatis memberi centang awal pada strip yang sudah memiliki perangkat input atau plugin terpasang.
-5. Klik tombol amber **Auto-Integrate**.
+1. **Pasang aplikasi:** Jalankan installer sesuai sistem operasi Anda. Pada Windows, wizard instalasi menawarkan opsi langsung membuka Thaaan Host agar Panduan Setup muncul di layar.
+2. **Langkah 1 di aplikasi (Pilih Bahasa):** Klik kartu **Bahasa Indonesia** atau **English** supaya seluruh panduan memakai bahasa pilihan Anda. Bahasa itu bisa diganti kapan saja lewat tombol **ID / EN** di sudut atas jendela Setup.
+3. **Langkah 2 (Cek Aplikasi Audio):** Aplikasi memeriksa apakah Voicemeeter Banana/Potato (atau PipeWire di Linux) sudah hidup dan mendeteksi bila ada host lain yang masih menahan jalur audio. Tekan **Buka Voicemeeter** bila aplikasi itu belum berjalan, lalu tekan **Cek Ulang**.
+4. **Langkah 3 (Sambungkan Jalur Insert Otomatis):** Centang input yang aktif (`1-2`, `3-4`, atau `5-6`) sesuai nama mikrofon maupun *line-in* yang tertera, kemudian klik **Sambungkan Otomatis**. Proses ini hanya menyalakan baris `Patch.Insert[0..5]` di Voicemeeter. Setelan EQ, Gain, Comp, Gate, dan arah suara Anda tidak tersentuh.
+5. **Langkah 4 (Plugin dan Startup):** Klik **Buka Folder** untuk menambahkan ekstensi VST3, misalnya [Thaaan Amp](https://github.com/Thaaan184/VST3-Extention/releases), lalu tekan **Scan Ulang**. Anda juga bisa menyalakan opsi *startup* agar aplikasi langsung standby di *system tray* saat komputer dinyalakan.
 
-> **Jaminan keamanan setelan pengguna:** Proses Auto-Integrate hanya mengubah parameter `Patch.Insert[0..5]` di Voicemeeter sehingga pengaturan EQ, Gain, Comp, Gate, Mono, Mute, maupun routing bus (`A1`, `A2`, `A3`, `B1`, `B2`) milik Anda tetap utuh.
+## Cara Menghemat CPU dengan Toggle `SLEEP`
 
-Jika proses berhasil, baris hasil di bagian bawah dialog langsung menampilkan edisi Voicemeeter, *sample rate*, ukuran *buffer*, dan kanal insert yang aktif sehingga Anda tidak perlu menebak status koneksi lagi. Anda juga dapat memeriksa hasilnya melalui `Menu -> System Settings / Options` di Voicemeeter untuk melihat tombol `in #1`, `in #2`, atau `in #3` menyala.
+Tiap strip memiliki lima tombol sejajar: `MONO`, `A1`, `B1`, `MUTE`, dan `SLEEP`. Nyalakan **`SLEEP`** pada input gitar atau input cadangan yang jarang berbunyi. Saat input beserta ekor reverb atau delay benar-benar hening selama tiga detik, plugin di strip tersebut dilewati tanpa membebani CPU, lalu bangun seketika pada sampel suara pertama. Untuk mikrofon utama, matikan saja **`SLEEP`**.
 
-## Langkah 3: Menambah Extension dan Plugin (VST3 / VST2)
+## Build dari Sumber (Murni Rust)
 
-Thaaan Host memindai tiga folder plugin standar Windows secara otomatis:
-
-- `C:\Program Files\Common Files\VST3`
-- `C:\Program Files\VstPlugins`
-- `C:\Program Files\Steinberg\VstPlugins`
-
-Ikuti urutan ini untuk menambahkan plugin atau extension baru seperti **Thaaan Amp**:
-
-1. **Pasang extension VST3:**
-   - Untuk [Thaaan Amp](https://github.com/Thaaan184/VST3-Extention/releases), jalankan installer `Thaaan-Amp-v1.1.1-x64-setup.exe` agar berkas langsung terpasang ke `C:\Program Files\Common Files\VST3\ThaaanAmp.vst3\`.
-   - Untuk plugin portabel berbentuk `.vst3` lainnya, buka dialog **Setup** di Thaaan Host, tekan **Open Folder** pada baris `VST3 Extensions`, lalu salin folder atau berkas `.vst3` tersebut ke direktori yang terbuka.
-2. **Tambahkan folder kustom (opsional untuk VST2/VST3 di lokasi lain):**
-   - Klik **Folders (N)** di bar bawah sebelah kiri untuk membuka panel folder.
-   - Masukkan jalur direktori (misalnya `D:\VST`) lalu tekan **Add**. Pemindai hanya memuat berkas DLL 64-bit yang mengekspor simbol `VSTPluginMain` atau `main`, sehingga DLL sistem Windows di lokasi yang sama tetap dilewati.
-3. **Muat plugin ke strip:**
-   - Klik tombol **Scan** di topbar agar daftar plugin diperbarui.
-   - Pada strip yang diinginkan, tekan **+ Plugin**, cari nama plugin, lalu klik untuk memasangnya.
-   - Tekan **UI** pada kartu plugin untuk membuka antarmuka pengaturan parameter. Setiap perubahan knob disimpan otomatis saat jendela editor plugin atau aplikasi ditutup.
-   - Pastikan tombol **INSERT** pada header strip menyala amber agar audio melewati plugin tersebut.
-
-## Langkah 4: Auto-Startup dan System Tray
-
-Agar plugin langsung bekerja tanpa perlu dibuka manual setiap kali menyalakan komputer, aktifkan mode *startup* di latar belakang.
-
-1. Klik tombol **Startup** di topbar (atau klik kanan ikon Thaaan Host di *system tray* lalu centang **System Tray (Run at Startup)**).
-2. Aplikasi membuat shortcut `Thaaan Host.lnk` berargumen `--tray` di folder Startup pengguna (`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\`). Tidak perlu hak admin.
-3. Menekan tombol silang (`X`) pada jendela utama hanya menyembunyikan tampilan ke *system tray* sambil menyimpan konfigurasi agar jalur audio tetap berjalan tanpa terputus. Untuk menutup aplikasi sepenuhnya, klik kanan ikon di *system tray* lalu pilih **Quit**.
-
-## Troubleshooting Cepat
-
-| Gejala | Penyebab Umum | Solusi |
-|---|---|---|
-| Suara terdengar normal namun efek plugin tidak masuk | Garis *insert* strip masih mati atau plugin di-*bypass* | Buka **Setup** lalu jalankan **Auto-Integrate**, atau nyalakan tombol **INSERT** di header strip. Pastikan tombol **Bypass** di topbar mati. |
-| Status `ASIO Off` padahal Voicemeeter aktif | Host insert lain masih memegang driver tunggal | Tutup Light Host, Cantabile, Carla, atau DAW lain yang memakai `Voicemeeter Insert Virtual ASIO`, lalu tekan indikator `ASIO Off` untuk menyambung ulang. |
-| Dialog Setup menampilkan `STANDARD` | Edisi Voicemeeter yang dipakai tidak mendukung jalur insert | Pasang Voicemeeter Banana atau Potato dari situs VB-Audio. |
-| Plugin `.dll` tidak muncul setelah **Scan** | Plugin berarsitektur 32-bit atau belum masuk daftar folder | Thaaan Host hanya mendukung plugin 64-bit. Tambahkan folder yang benar melalui **Folders (N)** di bar bawah lalu klik **Scan**. |
-| Terdengar bunyi putus-putus (`xrun` naik) | Ukuran *buffer* terlalu kecil untuk beban plugin | Naikkan *buffer* WDM/ASIO di `Menu -> System Settings / Options` pada Voicemeeter (misalnya dari `256` ke `512`). |
-
-## Arsitektur Proyek
-
-| Paket | Tanggung Jawab |
-|---|---|
-| `crates/asio-insert` | Klien COM `IASIO` enam kanal pada thread STA berprioritas MMCSS `Pro Audio`, watchdog Voicemeeter, deteksi stall tiga detik, dan peak meter atomik. |
-| `crates/plugin-host` | Pemindai PE64, loader VST2.4 dan VST3 COM dengan `IParameterChanges`, thread editor Win32 ber-COM, serta rak tiga strip. |
-| `crates/vm-bridge` | Pembungkus dinamis `VoicemeeterRemote64.dll` termasuk fungsi `set_patch_inserts_only` yang mengisolasi penulisan hanya pada `Patch.Insert[0..5]`. |
-| `src-tauri` dan `ui` | Shell Tauri v2, shortcut folder Startup, deteksi konflik proses ASIO, menu tray, dialog native `<dialog>` Setup, dan UI Industrial Hardware Rack. |
-
-## Build dari Sumber
-
-Pasang Node.js serta Rust toolchain target `x86_64-pc-windows-msvc`, lalu jalankan perintah berikut dari root repositori:
+Proyek ini tidak memerlukan Node.js, Vite, ataupun Tauri CLI lagi. Pasang toolchain Rust terbaru, lalu jalankan perintah ini dari folder root repositori:
 
 ```powershell
-Set-Location ui
-npm install
-npm run build
-Set-Location ..
+# Windows 64-bit
 cargo test --workspace
-npx --yes @tauri-apps/cli@2 build --bundles nsis,msi
+cargo build --release --target x86_64-pc-windows-msvc
+
+# Windows 32-bit
+rustup target add i686-pc-windows-msvc
+cargo build --release --target i686-pc-windows-msvc
 ```
 
-Biner dan installer keluaran akan tersimpan di `target\release\ThaaanHost.exe`, `target\release\bundle\nsis\`, serta `target\release\bundle\msi\`.
+Di Linux (Ubuntu/Debian), pasang dulu pustaka sistem `libgtk-3-dev libayatana-appindicator3-dev libx11-dev libjack-jackd2-dev dpkg-dev`. Sesudah itu, jalankan `cargo build --release` dan `./installer/linux/build-deb.sh` untuk membangun paket `.deb`.
+
+## Struktur Workspace
+
+| Paket | Peran |
+|---|---|
+| `crates/asio-insert` | Backend audio real-time: Windows COM `IASIO` (`x64`/`x86` `thiscall`) dengan Condvar hemat CPU dan Linux `libjack.so.0` (PipeWire/JACK). |
+| `crates/plugin-host` | Pemindai PE32/PE32+/ELF64, loader VST2/VST3 COM dengan `IParameterChanges`, editor Win32 berbasis `GetMessageW` (`0` wakeup saat idle), dan rak dengan Auto-Sleep per strip. |
+| `crates/vm-bridge` | Jembatan `VoicemeeterRemote64.dll` / `VoicemeeterRemote.dll` dengan `poll_lightweight` tanpa alokasi memori serta adapter PipeWire `pw-link` di Linux. |
+| `app` | Aplikasi native `winit` + `softbuffer` + `tiny-skia` + `ab_glyph`, sistem terjemahan ID/EN, wizard onboarding 4 langkah, dan *Destroy-on-Tray*. |

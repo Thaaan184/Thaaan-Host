@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Thaaan Host
+Comment=Lightweight Pure-Rust VST2/VST3 insert host for PipeWire/JACK
+Exec=/usr/bin/thaaan-host
+Icon=thaaan-host
+Terminal=false
+Categories=AudioVideo;Audio;Music;
