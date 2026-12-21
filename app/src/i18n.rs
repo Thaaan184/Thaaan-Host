@@ -35,16 +35,25 @@ pub struct Text {
     pub asio_off: &'static str,
     pub vm_off: &'static str,
 
-    // Strips
+    // Strips & Active Workspace
     pub insert: &'static str,
     pub sleep_toggle: &'static str,
     pub sleeping_state: &'static str,
+    pub chain_heading: &'static str,
+    pub open_ui: &'static str,
+    pub empty_short: &'static str,
+    pub plugin_singular: &'static str,
+    pub filter_all: &'static str,
     pub no_plugins: &'static str,
     pub add_plugin: &'static str,
     pub close: &'static str,
     pub filter_placeholder: &'static str,
     pub run_scan_first: &'static str,
     pub no_match: &'static str,
+
+    // Right-pane insert status subtitle
+    pub insert_active_sub: &'static str,
+    pub insert_bypassed_sub: &'static str,
 
     // Footer & Folders
     pub folders_prefix: &'static str,
@@ -145,12 +154,20 @@ static EN: Text = Text {
     insert: "INSERT",
     sleep_toggle: "SLEEP",
     sleeping_state: "SLEEP",
-    no_plugins: "No plugins yet. Add one below.",
-    add_plugin: "+ Plugin",
+    chain_heading: "Plugin Chain",
+    open_ui: "Open UI",
+    empty_short: "Empty",
+    plugin_singular: "plugin",
+    filter_all: "All",
+    no_plugins: "No plugins loaded on this channel.",
+    add_plugin: "Add Plugin",
     close: "Close",
     filter_placeholder: "Type plugin name...",
     run_scan_first: "Click Scan first.",
     no_match: "No plugin matches.",
+
+    insert_active_sub: "Insert active",
+    insert_bypassed_sub: "Insert bypassed",
 
     folders_prefix: "Folders",
     plugins_word: "plugins",
@@ -236,12 +253,20 @@ static ID: Text = Text {
     insert: "INSERT",
     sleep_toggle: "SLEEP",
     sleeping_state: "SLEEP",
-    no_plugins: "Belum ada plugin. Tambah di bawah.",
-    add_plugin: "+ Plugin",
+    chain_heading: "Rantai Plugin",
+    open_ui: "Buka UI",
+    empty_short: "Kosong",
+    plugin_singular: "plugin",
+    filter_all: "Semua",
+    no_plugins: "Belum ada plugin di kanal ini.",
+    add_plugin: "Tambah Plugin",
     close: "Tutup",
     filter_placeholder: "Ketik nama plugin...",
     run_scan_first: "Klik Scan dulu.",
     no_match: "Plugin nggak ketemu.",
+
+    insert_active_sub: "Insert aktif",
+    insert_bypassed_sub: "Insert mati",
 
     folders_prefix: "Folder",
     plugins_word: "plugin",

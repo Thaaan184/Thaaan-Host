@@ -1,8 +1,13 @@
-//! Pure-Rust Industrial Hardware Rack UI (`DESIGN.md` 1:1) with 4-step bilingual Guided Onboarding.
+//! Pure-Rust 2-Pane Studio Workspace UI (`style.ai.id`-inspired Obsidian / Light palette)
+//! with floating capsule top header, channel rail, segmented routing pills, searchable 2-column
+//! plugin browser, and 4-step bilingual Guided Onboarding.
 
 use crate::i18n::{tr, Lang};
 use crate::renderer::{
-    fill_circle, fill_rect, fill_rect_alpha, fill_rounded_rect, stroke_line, stroke_rounded_rect,
+    draw_icon_check, draw_icon_chevron_down, draw_icon_chevron_up, draw_icon_close,
+    draw_icon_folder, draw_icon_moon, draw_icon_plus, draw_icon_search, draw_icon_sliders,
+    draw_icon_sun, draw_rgba_icon, draw_soft_shadow, draw_top_specular, fill_circle, fill_rect,
+    fill_rect_alpha, fill_rounded_rect, fill_rounded_rect_alpha, stroke_rounded_rect_alpha,
     FontFace, Renderer, Rgb,
 };
 use asio_insert::AsioStatusSnapshot;
@@ -10,29 +15,117 @@ use plugin_host::{HostConfig, PluginDescriptor, PluginFormat};
 use tiny_skia::Pixmap;
 use vm_bridge::VmStatusSnapshot;
 
-// Exact DESIGN.md palette tokens
-const BG_CANVAS: Rgb = Rgb(0x14, 0x15, 0x17);
-const BG_SURFACE: Rgb = Rgb(0x1D, 0x1F, 0x23);
-const BG_RECESSED: Rgb = Rgb(0x10, 0x11, 0x13);
-const BG_HOVER: Rgb = Rgb(0x25, 0x28, 0x2E);
-const BORDER_SUBTLE: Rgb = Rgb(0x2C, 0x30, 0x37);
-const BORDER_STRONG: Rgb = Rgb(0x3E, 0x44, 0x4F);
-const TEXT_PRIMARY: Rgb = Rgb(0xEA, 0xEC, 0xEF);
-const TEXT_SECONDARY: Rgb = Rgb(0x9A, 0xA1, 0xAC);
-const TEXT_MUTED: Rgb = Rgb(0x85, 0x8D, 0x9B);
-const ACCENT_AMBER: Rgb = Rgb(0xE5, 0x95, 0x38);
-const ACCENT_AMBER_BORDER: Rgb = Rgb(0xF0, 0xB1, 0x66);
-const ACCENT_AMBER_TEXT_SOFT: Rgb = Rgb(0xF5, 0xC0, 0x7D);
-const ACCENT_AMBER_DIM: Rgb = Rgb(0x33, 0x24, 0x13);
-const SIGNAL_OK: Rgb = Rgb(0x2F, 0xB3, 0x6D);
-const SIGNAL_OK_DIM: Rgb = Rgb(0x16, 0x2C, 0x20);
-const SIGNAL_OK_TEXT: Rgb = Rgb(0xA8, 0xEF, 0xC8);
-const SIGNAL_CLIP: Rgb = Rgb(0xE5, 0x48, 0x4D);
-const SIGNAL_CLIP_DIM: Rgb = Rgb(0x38, 0x19, 0x1B);
-const SIGNAL_CLIP_TEXT: Rgb = Rgb(0xFF, 0xB8, 0xBA);
-const VST3_TEXT: Rgb = Rgb(0xE8, 0xB1, 0x6E);
-const DIVIDER_SLOT: Rgb = Rgb(0x1E, 0x20, 0x25);
+#[derive(Clone, Copy)]
+struct ThemePalette {
+    dark: bool,
+    canvas: Rgb,
+    surface: Rgb,
+    elevated: Rgb,
+    recessed: Rgb,
+    hover: Rgb,
+    pill_active: Rgb,
+    border_subtle: (Rgb, u8),
+    border_strong: (Rgb, u8),
+    border_selected: (Rgb, u8),
+    divider: (Rgb, u8),
+    specular_alpha: u8,
+    shadow_alpha: u8,
+    text_primary: Rgb,
+    text_secondary: Rgb,
+    text_muted: Rgb,
+    cta_bg: Rgb,
+    cta_fg: Rgb,
+    cta_hover: Rgb,
+    ok_bg: (Rgb, u8),
+    ok_fg: Rgb,
+    ok_dot: Rgb,
+    sky_bg: (Rgb, u8),
+    sky_fg: Rgb,
+    amber_bg: (Rgb, u8),
+    amber_fg: Rgb,
+    amber_dot: Rgb,
+    clip_bg: (Rgb, u8),
+    clip_fg: Rgb,
+    clip_dot: Rgb,
+    backdrop: (Rgb, u8),
+}
+
+const DARK: ThemePalette = ThemePalette {
+    dark: true,
+    canvas: Rgb(0x09, 0x09, 0x0B),
+    surface: Rgb(0x11, 0x11, 0x15),
+    elevated: Rgb(0x19, 0x19, 0x20),
+    recessed: Rgb(0x0C, 0x0C, 0x0F),
+    hover: Rgb(0x1F, 0x1F, 0x27),
+    pill_active: Rgb(0x28, 0x28, 0x33),
+    border_subtle: (Rgb(0xFF, 0xFF, 0xFF), 20),
+    border_strong: (Rgb(0xFF, 0xFF, 0xFF), 46),
+    border_selected: (Rgb(0xFF, 0xFF, 0xFF), 92),
+    divider: (Rgb(0xFF, 0xFF, 0xFF), 18),
+    specular_alpha: 24,
+    shadow_alpha: 48,
+    text_primary: Rgb(0xFA, 0xFA, 0xFA),
+    text_secondary: Rgb(0xA1, 0xA1, 0xAA),
+    text_muted: Rgb(0x71, 0x71, 0x7A),
+    cta_bg: Rgb(0xFF, 0xFF, 0xFF),
+    cta_fg: Rgb(0x09, 0x09, 0x0B),
+    cta_hover: Rgb(0xE4, 0xE4, 0xE7),
+    ok_bg: (Rgb(0x22, 0xC5, 0x5E), 36),
+    ok_fg: Rgb(0x4A, 0xDE, 0x80),
+    ok_dot: Rgb(0x22, 0xC5, 0x5E),
+    sky_bg: (Rgb(0x38, 0xBD, 0xF8), 34),
+    sky_fg: Rgb(0x38, 0xBD, 0xF8),
+    amber_bg: (Rgb(0xF5, 0x9E, 0x0B), 36),
+    amber_fg: Rgb(0xFB, 0xBF, 0x24),
+    amber_dot: Rgb(0xF5, 0x9E, 0x0B),
+    clip_bg: (Rgb(0xEF, 0x44, 0x44), 40),
+    clip_fg: Rgb(0xFC, 0xA5, 0xA5),
+    clip_dot: Rgb(0xEF, 0x44, 0x44),
+    backdrop: (Rgb(0x00, 0x00, 0x00), 185),
+};
+
+const LIGHT: ThemePalette = ThemePalette {
+    dark: false,
+    canvas: Rgb(0xF4, 0xF5, 0xF8),
+    surface: Rgb(0xFF, 0xFF, 0xFF),
+    elevated: Rgb(0xFF, 0xFF, 0xFF),
+    recessed: Rgb(0xEC, 0xEF, 0xF4),
+    hover: Rgb(0xE9, 0xEC, 0xF2),
+    pill_active: Rgb(0xFF, 0xFF, 0xFF),
+    border_subtle: (Rgb(0x0F, 0x17, 0x2A), 22),
+    border_strong: (Rgb(0x0F, 0x17, 0x2A), 50),
+    border_selected: (Rgb(0x09, 0x09, 0x0B), 88),
+    divider: (Rgb(0x0F, 0x17, 0x2A), 18),
+    specular_alpha: 0,
+    shadow_alpha: 16,
+    text_primary: Rgb(0x09, 0x09, 0x0B),
+    text_secondary: Rgb(0x47, 0x55, 0x69),
+    text_muted: Rgb(0x64, 0x74, 0x8B),
+    cta_bg: Rgb(0x09, 0x09, 0x0B),
+    cta_fg: Rgb(0xFF, 0xFF, 0xFF),
+    cta_hover: Rgb(0x27, 0x27, 0x2A),
+    ok_bg: (Rgb(0x16, 0xA3, 0x4A), 28),
+    ok_fg: Rgb(0x15, 0x80, 0x3D),
+    ok_dot: Rgb(0x16, 0xA3, 0x4A),
+    sky_bg: (Rgb(0x02, 0x84, 0xC7), 26),
+    sky_fg: Rgb(0x03, 0x69, 0xA1),
+    amber_bg: (Rgb(0xD9, 0x77, 0x06), 28),
+    amber_fg: Rgb(0xB4, 0x53, 0x09),
+    amber_dot: Rgb(0xD9, 0x77, 0x06),
+    clip_bg: (Rgb(0xDC, 0x26, 0x26), 26),
+    clip_fg: Rgb(0xB9, 0x1C, 0x1C),
+    clip_dot: Rgb(0xDC, 0x26, 0x26),
+    backdrop: (Rgb(0x0F, 0x17, 0x2A), 108),
+};
+
 const STRIP_CHANNELS: [&str; 3] = ["1-2", "3-4", "5-6"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BrowserFilter {
+    All,
+    Vst3,
+    Vst2,
+}
 
 #[derive(Debug, Clone)]
 pub struct HitRect {
@@ -54,10 +147,12 @@ impl HitRect {
 pub enum UiAction {
     ReconnectAsio,
     LaunchVm,
+    ToggleTheme,
     ToggleAutostart,
     OpenSetup,
     ScanPlugins,
     ToggleBypassAll,
+    SelectStrip(usize),
     ToggleVmField { strip: usize, field: &'static str, next: bool },
     ToggleStripSleep { strip: usize, next: bool },
     ToggleSlotBypass { strip: usize, slot_id: String, next: bool },
@@ -65,6 +160,7 @@ pub enum UiAction {
     MoveSlot { strip: usize, slot_id: String, delta: i32 },
     RemoveSlot { strip: usize, slot_id: String },
     ToggleBrowser { strip: usize },
+    SetBrowserFilter(BrowserFilter),
     FocusBrowserInput,
     AddPlugin { strip: usize, plugin_idx: usize },
     ToggleFoldersDrawer,
@@ -129,6 +225,8 @@ pub enum TextFocus {
 
 pub struct UiState {
     pub lang: Lang,
+    pub dark_mode: bool,
+    pub selected_strip: usize,
     pub asio: AsioStatusSnapshot,
     pub vm: VmStatusSnapshot,
     pub rack: HostConfig,
@@ -137,10 +235,16 @@ pub struct UiState {
     pub scanned_plugins: Vec<PluginDescriptor>,
     pub scanning: bool,
 
+    // Embedded 32x32 brand mark RGBA
+    pub icon_rgba: Vec<u8>,
+    pub icon_w: u32,
+    pub icon_h: u32,
+
     // Interactive state
     pub hover_pos: (f32, f32),
     pub open_browser_strip: Option<usize>,
     pub browser_query: String,
+    pub browser_filter: BrowserFilter,
     pub browser_scroll: f32,
     pub folders_open: bool,
     pub folder_input: String,
@@ -149,7 +253,7 @@ pub struct UiState {
 
     // 4-step Guided Onboarding & Setup Modal
     pub modal_open: bool,
-    pub wizard_step: u8, // 1=Language, 2=Audio check, 3=Connect inserts, 4=Plugins & startup
+    pub wizard_step: u8,
     pub integration: IntegrationSnapshot,
     pub wizard_strip_checks: [bool; 3],
     pub wizard_checks_initialized: bool,
@@ -163,7 +267,7 @@ pub struct UiState {
     pub peak_out: [f32; 3],
 
     // Toast
-    pub toast: Option<(String, ToastKind, f32)>, // (msg, kind, remaining_sec)
+    pub toast: Option<(String, ToastKind, f32)>,
 
     // Hit map for last rendered frame (in logical pixels)
     pub hits: Vec<HitRect>,
@@ -172,12 +276,18 @@ pub struct UiState {
 impl UiState {
     pub fn new(
         lang: Lang,
+        dark_mode: bool,
         asio: AsioStatusSnapshot,
         vm: VmStatusSnapshot,
         rack: HostConfig,
+        icon_rgba: Vec<u8>,
+        icon_w: u32,
+        icon_h: u32,
     ) -> Self {
         Self {
             lang,
+            dark_mode,
+            selected_strip: 0,
             asio,
             vm,
             rack,
@@ -185,9 +295,13 @@ impl UiState {
             autostart_enabled: false,
             scanned_plugins: Vec::new(),
             scanning: false,
+            icon_rgba,
+            icon_w,
+            icon_h,
             hover_pos: (-1.0, -1.0),
             open_browser_strip: None,
             browser_query: String::new(),
+            browser_filter: BrowserFilter::All,
             browser_scroll: 0.0,
             folders_open: false,
             folder_input: String::new(),
@@ -205,7 +319,7 @@ impl UiState {
             peak_in: [0.0; 3],
             peak_out: [0.0; 3],
             toast: None,
-            hits: Vec::with_capacity(64),
+            hits: Vec::with_capacity(80),
         }
     }
 
@@ -225,7 +339,6 @@ impl UiState {
         self.wizard_checks_initialized = true;
     }
 
-    /// Updates smoothed meters & toast timer. Returns `true` if another animation frame is needed.
     pub fn tick_animation(&mut self, dt_sec: f32) -> bool {
         let mut animating = false;
         let decay_fast = 0.86f32.powf(dt_sec * 60.0);
@@ -278,7 +391,6 @@ impl UiState {
     }
 
     pub fn hit_test(&self, lx: f32, ly: f32) -> Option<UiAction> {
-        // Iterate in reverse paint order so overlays (modal/drawer) always win.
         for h in self.hits.iter().rev() {
             if h.contains(lx, ly) {
                 return Some(h.action.clone());
@@ -293,12 +405,17 @@ impl UiState {
             .iter()
             .enumerate()
             .filter(|(_, p)| {
+                let fmt_ok = match self.browser_filter {
+                    BrowserFilter::All => true,
+                    BrowserFilter::Vst3 => p.format == PluginFormat::Vst3,
+                    BrowserFilter::Vst2 => p.format == PluginFormat::Vst2,
+                };
+                if !fmt_ok {
+                    return false;
+                }
                 q.is_empty()
                     || p.name.to_ascii_lowercase().contains(&q)
-                    || matches!(
-                        (q.as_str(), p.format),
-                        ("vst2", PluginFormat::Vst2) | ("vst3", PluginFormat::Vst3)
-                    )
+                    || p.vendor.to_ascii_lowercase().contains(&q)
             })
             .collect()
     }
@@ -351,6 +468,7 @@ struct DrawCtx<'a> {
 }
 
 impl<'a> DrawCtx<'a> {
+    #[inline]
     fn s(&self, v: f32) -> f32 {
         v * self.scale
     }
@@ -373,7 +491,7 @@ impl<'a> DrawCtx<'a> {
         fill_rect(self.pixmap, self.s(x), self.s(y), self.s(w), self.s(h), color);
     }
 
-    fn rect_alpha(&mut self, x: f32, y: f32, w: f32, h: f32, color: Rgb, alpha: u8) {
+    fn rect_a(&mut self, x: f32, y: f32, w: f32, h: f32, color: Rgb, alpha: u8) {
         fill_rect_alpha(
             self.pixmap,
             self.s(x),
@@ -397,8 +515,21 @@ impl<'a> DrawCtx<'a> {
         );
     }
 
-    fn srrect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, sw: f32, color: Rgb) {
-        stroke_rounded_rect(
+    fn rrect_a(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, pair: (Rgb, u8)) {
+        fill_rounded_rect_alpha(
+            self.pixmap,
+            self.s(x),
+            self.s(y),
+            self.s(w),
+            self.s(h),
+            self.s(r),
+            pair.0,
+            pair.1,
+        );
+    }
+
+    fn srrect_a(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, sw: f32, pair: (Rgb, u8)) {
+        stroke_rounded_rect_alpha(
             self.pixmap,
             self.s(x),
             self.s(y),
@@ -406,19 +537,24 @@ impl<'a> DrawCtx<'a> {
             self.s(h),
             self.s(r),
             self.s(sw),
-            color,
+            pair.0,
+            pair.1,
         );
     }
 
-    fn line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, w: f32, color: Rgb) {
-        stroke_line(
+    fn specular(&mut self, x: f32, y: f32, w: f32, r: f32, alpha: u8) {
+        draw_top_specular(self.pixmap, self.s(x), self.s(y), self.s(w), self.s(r), alpha);
+    }
+
+    fn shadow(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, max_alpha: u8) {
+        draw_soft_shadow(
             self.pixmap,
-            self.s(x0),
-            self.s(y0),
-            self.s(x1),
-            self.s(y1),
+            self.s(x),
+            self.s(y),
             self.s(w),
-            color,
+            self.s(h),
+            self.s(r),
+            max_alpha,
         );
     }
 
@@ -426,6 +562,20 @@ impl<'a> DrawCtx<'a> {
         fill_circle(self.pixmap, self.s(cx), self.s(cy), self.s(r), color);
     }
 
+    fn icon_rgba(&mut self, x: f32, y: f32, w: f32, h: f32, rgba: &[u8], sw: u32, sh: u32) {
+        draw_rgba_icon(
+            self.pixmap,
+            self.s(x),
+            self.s(y),
+            self.s(w),
+            self.s(h),
+            rgba,
+            sw,
+            sh,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn text(
         &mut self,
         face: FontFace,
@@ -446,10 +596,39 @@ impl<'a> DrawCtx<'a> {
             self.s(rect_h),
             text,
             color,
+            0.0,
             max_w.map(|m| self.s(m)),
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn text_tracked(
+        &mut self,
+        face: FontFace,
+        size: f32,
+        x: f32,
+        rect_y: f32,
+        rect_h: f32,
+        text: &str,
+        color: Rgb,
+        tracking: f32,
+        max_w: Option<f32>,
+    ) {
+        self.ren.draw_text_centered_y(
+            self.pixmap,
+            face,
+            self.s(size),
+            self.s(x),
+            self.s(rect_y),
+            self.s(rect_h),
+            text,
+            color,
+            self.s(tracking),
+            max_w.map(|m| self.s(m)),
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn text_center(
         &mut self,
         face: FontFace,
@@ -471,11 +650,18 @@ impl<'a> DrawCtx<'a> {
             self.s(h),
             text,
             color,
+            0.0,
         );
     }
 
     fn measure(&mut self, face: FontFace, size: f32, text: &str) -> f32 {
         self.ren.measure_text(face, self.s(size), text) / self.scale.max(0.5)
+    }
+
+    fn measure_tracked(&mut self, face: FontFace, size: f32, text: &str, tracking: f32) -> f32 {
+        self.ren
+            .measure_text_tracked(face, self.s(size), text, self.s(tracking))
+            / self.scale.max(0.5)
     }
 }
 
@@ -487,7 +673,9 @@ pub fn render_ui(
 ) {
     let lw = pixmap.width() as f32 / scale.max(0.5);
     let lh = pixmap.height() as f32 / scale.max(0.5);
+    let pal = if state.dark_mode { DARK } else { LIGHT };
     let t = tr(state.lang);
+    let sel = state.selected_strip.min(2);
 
     state.hits.clear();
     let mut hits = std::mem::take(&mut state.hits);
@@ -501,134 +689,134 @@ pub fn render_ui(
         modal_blocks: state.modal_open,
     };
 
-    // Canvas background
-    ctx.rect(0.0, 0.0, lw, lh, BG_CANVAS);
+    // Matte obsidian / crisp slate canvas
+    ctx.rect(0.0, 0.0, lw, lh, pal.canvas);
 
     // ------------------------------------------------------------------
-    // Topbar (44px)
+    // Floating Capsule Top Header (62px)
     // ------------------------------------------------------------------
-    let topbar_h = 44.0;
-    ctx.rect(0.0, 0.0, lw, topbar_h, BG_SURFACE);
-    ctx.rect(0.0, topbar_h - 1.0, lw, 1.0, BORDER_SUBTLE);
+    let pad_x = 16.0;
+    let hdr_h = 62.0;
 
-    ctx.text(FontFace::Bold, 13.0, 14.0, 0.0, topbar_h, "Thaaan Host", TEXT_PRIMARY, Some(130.0));
-
-    // Topbar right buttons
-    let btn_h = 26.0;
-    let btn_y = (topbar_h - btn_h) * 0.5;
+    // Right action pills
+    let pill_h = 34.0;
+    let pill_y = 14.0;
     let bypass_lbl = if state.rack.bypass_all { t.bypassed } else { t.bypass };
     let scan_lbl = if state.scanning { t.scanning } else { t.scan };
 
-    let bw_bypass = (ctx.measure(FontFace::Bold, 11.0, bypass_lbl) + 20.0).max(58.0);
-    let bw_scan = (ctx.measure(FontFace::Bold, 11.0, scan_lbl) + 20.0).max(48.0);
-    let bw_setup = (ctx.measure(FontFace::Bold, 11.0, t.setup) + 20.0).max(52.0);
-    let start_tw = ctx.measure(FontFace::Bold, 11.0, t.startup);
-    let bw_start = (start_tw + 28.0).max(66.0);
+    let setup_tw = ctx.measure(FontFace::SemiBold, 11.5, t.setup);
+    let bw_setup = (setup_tw + 28.0).max(66.0);
+    let bypass_tw = ctx.measure(FontFace::SemiBold, 11.5, bypass_lbl);
+    let bw_bypass = (bypass_tw + 24.0).max(64.0);
+    let scan_tw = ctx.measure(FontFace::SemiBold, 11.5, scan_lbl);
+    let bw_scan = (scan_tw + 24.0).max(56.0);
+    let start_tw = ctx.measure(FontFace::SemiBold, 11.5, t.startup);
+    let bw_start = (start_tw + 32.0).max(76.0);
 
-    let mut bx = lw - 14.0;
-    bx -= bw_bypass;
-    let hov_bp = ctx.hovered(bx, btn_y, bw_bypass, btn_h);
-    let bp_bg = if state.rack.bypass_all {
-        SIGNAL_CLIP_DIM
-    } else if hov_bp {
-        BG_HOVER
-    } else {
-        BG_RECESSED
-    };
-    let bp_bd = if state.rack.bypass_all {
-        SIGNAL_CLIP
-    } else if hov_bp {
-        BORDER_STRONG
-    } else {
-        BORDER_SUBTLE
-    };
-    let bp_fg = if state.rack.bypass_all {
-        Rgb(0xFF, 0xC2, 0xC4)
-    } else {
-        TEXT_PRIMARY
-    };
-    ctx.rrect(bx, btn_y, bw_bypass, btn_h, 4.0, bp_bg);
-    ctx.srrect(bx, btn_y, bw_bypass, btn_h, 4.0, 1.0, bp_bd);
-    ctx.text_center(FontFace::Bold, 11.0, bx, btn_y, bw_bypass, btn_h, bypass_lbl, bp_fg);
-    ctx.push_hit(bx, btn_y, bw_bypass, btn_h, UiAction::ToggleBypassAll);
+    let mut rx = lw - pad_x;
 
-    bx -= bw_scan + 6.0;
-    let hov_sc = ctx.hovered(bx, btn_y, bw_scan, btn_h);
-    ctx.rrect(bx, btn_y, bw_scan, btn_h, 4.0, if hov_sc { BG_HOVER } else { BG_RECESSED });
-    ctx.srrect(bx, btn_y, bw_scan, btn_h, 4.0, 1.0, if hov_sc { BORDER_STRONG } else { BORDER_SUBTLE });
-    ctx.text_center(FontFace::Bold, 11.0, bx, btn_y, bw_scan, btn_h, scan_lbl, TEXT_PRIMARY);
+    // Primary CTA pill: Setup (Solid white on dark / solid black on light)
+    rx -= bw_setup;
+    let hov_su = ctx.hovered(rx, pill_y, bw_setup, pill_h);
+    let needs_attn = !state.vm.connected || !state.asio.connected;
+    ctx.rrect(rx, pill_y, bw_setup, pill_h, 17.0, if hov_su { pal.cta_hover } else { pal.cta_bg });
+    ctx.text_center(FontFace::SemiBold, 11.5, rx, pill_y, bw_setup, pill_h, t.setup, pal.cta_fg);
+    if needs_attn {
+        ctx.circle(rx + bw_setup - 8.0, pill_y + 8.0, 3.5, pal.amber_dot);
+    }
+    ctx.push_hit(rx, pill_y, bw_setup, pill_h, UiAction::OpenSetup);
+
+    // Secondary pill: Bypass
+    rx -= bw_bypass + 8.0;
+    let hov_bp = ctx.hovered(rx, pill_y, bw_bypass, pill_h);
+    if state.rack.bypass_all {
+        ctx.rrect_a(rx, pill_y, bw_bypass, pill_h, 17.0, pal.clip_bg);
+        ctx.srrect_a(rx, pill_y, bw_bypass, pill_h, 17.0, 1.0, (pal.clip_dot, 110));
+    } else {
+        ctx.rrect(rx, pill_y, bw_bypass, pill_h, 17.0, if hov_bp { pal.hover } else { pal.surface });
+        ctx.srrect_a(
+            rx,
+            pill_y,
+            bw_bypass,
+            pill_h,
+            17.0,
+            1.0,
+            if hov_bp { pal.border_strong } else { pal.border_subtle },
+        );
+    }
+    ctx.text_center(
+        FontFace::SemiBold,
+        11.5,
+        rx,
+        pill_y,
+        bw_bypass,
+        pill_h,
+        bypass_lbl,
+        if state.rack.bypass_all { pal.clip_fg } else { pal.text_primary },
+    );
+    ctx.push_hit(rx, pill_y, bw_bypass, pill_h, UiAction::ToggleBypassAll);
+
+    // Secondary pill: Scan
+    rx -= bw_scan + 8.0;
+    let hov_sc = ctx.hovered(rx, pill_y, bw_scan, pill_h);
+    ctx.rrect(rx, pill_y, bw_scan, pill_h, 17.0, if hov_sc { pal.hover } else { pal.surface });
+    ctx.srrect_a(
+        rx,
+        pill_y,
+        bw_scan,
+        pill_h,
+        17.0,
+        1.0,
+        if hov_sc { pal.border_strong } else { pal.border_subtle },
+    );
+    ctx.text_center(FontFace::SemiBold, 11.5, rx, pill_y, bw_scan, pill_h, scan_lbl, pal.text_primary);
     if !state.scanning {
-        ctx.push_hit(bx, btn_y, bw_scan, btn_h, UiAction::ScanPlugins);
+        ctx.push_hit(rx, pill_y, bw_scan, pill_h, UiAction::ScanPlugins);
     }
 
-    bx -= bw_setup + 6.0;
-    let needs_attn = !state.vm.connected || !state.asio.connected;
-    let hov_su = ctx.hovered(bx, btn_y, bw_setup, btn_h);
-    ctx.rrect(bx, btn_y, bw_setup, btn_h, 4.0, if hov_su { BG_HOVER } else { BG_RECESSED });
-    ctx.srrect(
-        bx,
-        btn_y,
-        bw_setup,
-        btn_h,
-        4.0,
-        1.0,
-        if needs_attn {
-            ACCENT_AMBER
-        } else if hov_su {
-            BORDER_STRONG
-        } else {
-            BORDER_SUBTLE
-        },
-    );
-    ctx.text_center(
-        FontFace::Bold,
-        11.0,
-        bx,
-        btn_y,
-        bw_setup,
-        btn_h,
-        t.setup,
-        if needs_attn { ACCENT_AMBER_TEXT_SOFT } else { TEXT_PRIMARY },
-    );
-    ctx.push_hit(bx, btn_y, bw_setup, btn_h, UiAction::OpenSetup);
-
-    bx -= bw_start + 6.0;
-    let hov_st = ctx.hovered(bx, btn_y, bw_start, btn_h);
-    ctx.rrect(bx, btn_y, bw_start, btn_h, 4.0, if hov_st { BG_HOVER } else { BG_RECESSED });
-    ctx.srrect(
-        bx,
-        btn_y,
+    // Secondary pill: Startup (centered dot + label)
+    rx -= bw_start + 8.0;
+    let hov_st = ctx.hovered(rx, pill_y, bw_start, pill_h);
+    ctx.rrect(rx, pill_y, bw_start, pill_h, 17.0, if hov_st { pal.hover } else { pal.surface });
+    ctx.srrect_a(
+        rx,
+        pill_y,
         bw_start,
-        btn_h,
-        4.0,
+        pill_h,
+        17.0,
         1.0,
         if state.autostart_enabled || hov_st {
-            BORDER_STRONG
+            pal.border_strong
         } else {
-            BORDER_SUBTLE
+            pal.border_subtle
         },
     );
-    let content_w = 6.0 + 5.0 + start_tw;
-    let content_x = bx + (bw_start - content_w) * 0.5;
+    let st_content_w = 6.0 + 6.0 + start_tw;
+    let st_cx = rx + (bw_start - st_content_w) * 0.5;
     ctx.circle(
-        content_x + 3.0,
-        btn_y + btn_h * 0.5,
+        st_cx + 3.0,
+        pill_y + pill_h * 0.5,
         3.0,
-        if state.autostart_enabled { SIGNAL_OK } else { TEXT_MUTED },
+        if state.autostart_enabled { pal.ok_dot } else { pal.text_muted },
     );
     ctx.text(
-        FontFace::Bold,
-        11.0,
-        content_x + 11.0,
-        btn_y,
-        btn_h,
+        FontFace::SemiBold,
+        11.5,
+        st_cx + 12.0,
+        pill_y,
+        pill_h,
         t.startup,
-        TEXT_PRIMARY,
+        pal.text_primary,
         Some(start_tw + 4.0),
     );
-    ctx.push_hit(bx, btn_y, bw_start, btn_h, UiAction::ToggleAutostart);
+    ctx.push_hit(rx, pill_y, bw_start, pill_h, UiAction::ToggleAutostart);
 
-    // Unified Telemetry pill in center of topbar
+    // Left floating capsule pill: [Icon Thaaan Host | ASIO | VM | Theme Toggle]
+    let cap_x = pad_x;
+    let cap_y = 12.0;
+    let cap_h = 38.0;
+    let max_cap_w = (rx - cap_x - 14.0).max(260.0);
+
     let asio_txt = if state.asio.connected {
         let khz = if state.asio.sample_rate % 1000 == 0 {
             format!("{}kHz", state.asio.sample_rate / 1000)
@@ -657,177 +845,280 @@ pub fn render_ui(
         t.vm_off.to_string()
     };
 
-    let tw_asio = ctx.measure(FontFace::Mono, 11.0, &asio_txt) + 26.0;
-    let tw_vm = ctx.measure(FontFace::Mono, 11.0, &vm_txt) + 26.0;
-    let tel_w = (tw_asio + 1.0 + tw_vm).min((bx - 135.0).max(120.0));
-    let tel_x = ((lw - tel_w) * 0.5).clamp(118.0, (bx - tel_w - 10.0).max(118.0));
+    let brand_w = 12.0 + 18.0 + 8.0 + ctx.measure_tracked(FontFace::Bold, 13.0, "Thaaan Host", -0.25) + 12.0;
+    let asio_w = 12.0 + 6.0 + 7.0 + ctx.measure(FontFace::Mono, 10.5, &asio_txt) + 12.0;
+    let vm_w = 12.0 + 6.0 + 7.0 + ctx.measure(FontFace::Mono, 10.5, &vm_txt) + 12.0;
+    let theme_slot_w = 62.0;
+    let desired_cap_w = brand_w + 1.0 + asio_w + 1.0 + vm_w + 1.0 + theme_slot_w;
+    let cap_w = desired_cap_w.min(max_cap_w);
+    let compact_cap = desired_cap_w > max_cap_w;
 
-    if tel_w >= 140.0 {
-        ctx.rrect(tel_x, btn_y, tel_w, btn_h, 4.0, BG_RECESSED);
-        ctx.srrect(tel_x, btn_y, tel_w, btn_h, 4.0, 1.0, BORDER_SUBTLE);
+    ctx.shadow(cap_x, cap_y, cap_w, cap_h, 19.0, pal.shadow_alpha);
+    ctx.rrect(cap_x, cap_y, cap_w, cap_h, 19.0, pal.elevated);
+    ctx.srrect_a(cap_x, cap_y, cap_w, cap_h, 19.0, 1.0, pal.border_subtle);
+    ctx.specular(cap_x, cap_y, cap_w, 19.0, pal.specular_alpha);
 
-        let a_dot = if state.asio.connected {
-            SIGNAL_OK
-        } else if !state.vm.connected {
-            ACCENT_AMBER
-        } else {
-            SIGNAL_CLIP
-        };
-        if ctx.hovered(tel_x, btn_y, tw_asio, btn_h) {
-            ctx.rrect(tel_x + 1.0, btn_y + 1.0, tw_asio - 1.0, btn_h - 2.0, 3.0, BG_HOVER);
-        }
-        ctx.circle(tel_x + 11.0, btn_y + btn_h * 0.5, 3.0, a_dot);
-        ctx.text(
-            FontFace::Mono,
-            11.0,
-            tel_x + 20.0,
-            btn_y,
-            btn_h,
-            &asio_txt,
-            if state.asio.connected { TEXT_PRIMARY } else { TEXT_SECONDARY },
-            Some(tw_asio - 24.0),
-        );
-        ctx.push_hit(tel_x, btn_y, tw_asio, btn_h, UiAction::ReconnectAsio);
-
-        let sep_x = tel_x + tw_asio;
-        ctx.rect(sep_x, btn_y + 6.0, 1.0, 14.0, BORDER_SUBTLE);
-
-        let vm_x = sep_x + 1.0;
-        let vm_w = (tel_w - tw_asio - 1.0).max(40.0);
-        if ctx.hovered(vm_x, btn_y, vm_w, btn_h) {
-            ctx.rrect(vm_x, btn_y + 1.0, vm_w - 1.0, btn_h - 2.0, 3.0, BG_HOVER);
-        }
-        ctx.circle(
-            vm_x + 10.0,
-            btn_y + btn_h * 0.5,
-            3.0,
-            if state.vm.connected { SIGNAL_OK } else { SIGNAL_CLIP },
-        );
-        ctx.text(
-            FontFace::Mono,
-            11.0,
-            vm_x + 19.0,
-            btn_y,
-            btn_h,
-            &vm_txt,
-            if state.vm.connected { TEXT_PRIMARY } else { TEXT_SECONDARY },
-            Some(vm_w - 22.0),
-        );
-        ctx.push_hit(vm_x, btn_y, vm_w, btn_h, UiAction::LaunchVm);
+    let mut cx = cap_x;
+    if !state.icon_rgba.is_empty() {
+        ctx.icon_rgba(cx + 12.0, cap_y + 10.0, 18.0, 18.0, &state.icon_rgba, state.icon_w, state.icon_h);
     }
+    ctx.text_tracked(
+        FontFace::Bold,
+        13.0,
+        cx + 38.0,
+        cap_y,
+        cap_h,
+        "Thaaan Host",
+        pal.text_primary,
+        -0.25,
+        Some(brand_w - 42.0),
+    );
+    cx += brand_w;
+    ctx.rect_a(cx, cap_y + 10.0, 1.0, 18.0, pal.divider.0, pal.divider.1);
+    cx += 1.0;
+
+    let actual_asio_w = if compact_cap {
+        (cap_w - brand_w - theme_slot_w - 2.0 - vm_w.min(72.0)).max(60.0)
+    } else {
+        asio_w
+    };
+    if ctx.hovered(cx, cap_y + 3.0, actual_asio_w, cap_h - 6.0) {
+        ctx.rrect(cx + 2.0, cap_y + 4.0, actual_asio_w - 4.0, cap_h - 8.0, 15.0, pal.hover);
+    }
+    let a_dot = if state.asio.connected {
+        pal.ok_dot
+    } else if !state.vm.connected {
+        pal.amber_dot
+    } else {
+        pal.clip_dot
+    };
+    ctx.circle(cx + 15.0, cap_y + cap_h * 0.5, 3.0, a_dot);
+    ctx.text(
+        FontFace::Mono,
+        10.5,
+        cx + 25.0,
+        cap_y,
+        cap_h,
+        &asio_txt,
+        if state.asio.connected { pal.text_primary } else { pal.text_secondary },
+        Some((actual_asio_w - 30.0).max(20.0)),
+    );
+    ctx.push_hit(cx, cap_y, actual_asio_w, cap_h, UiAction::ReconnectAsio);
+    cx += actual_asio_w;
+    ctx.rect_a(cx, cap_y + 10.0, 1.0, 18.0, pal.divider.0, pal.divider.1);
+    cx += 1.0;
+
+    let actual_vm_w = (cap_x + cap_w - theme_slot_w - 1.0 - cx).max(40.0);
+    if ctx.hovered(cx, cap_y + 3.0, actual_vm_w, cap_h - 6.0) {
+        ctx.rrect(cx + 2.0, cap_y + 4.0, actual_vm_w - 4.0, cap_h - 8.0, 15.0, pal.hover);
+    }
+    ctx.circle(
+        cx + 14.0,
+        cap_y + cap_h * 0.5,
+        3.0,
+        if state.vm.connected { pal.ok_dot } else { pal.clip_dot },
+    );
+    ctx.text(
+        FontFace::Mono,
+        10.5,
+        cx + 24.0,
+        cap_y,
+        cap_h,
+        &vm_txt,
+        if state.vm.connected { pal.text_primary } else { pal.text_secondary },
+        Some((actual_vm_w - 28.0).max(16.0)),
+    );
+    ctx.push_hit(cx, cap_y, actual_vm_w, cap_h, UiAction::LaunchVm);
+
+    // Theme toggle divider + Sun/Moon capsule
+    let th_div_x = cap_x + cap_w - theme_slot_w - 1.0;
+    ctx.rect_a(th_div_x, cap_y + 10.0, 1.0, 18.0, pal.divider.0, pal.divider.1);
+    let tg_w = 48.0;
+    let tg_h = 24.0;
+    let tg_x = th_div_x + 8.0;
+    let tg_y = cap_y + (cap_h - tg_h) * 0.5;
+    ctx.rrect(tg_x, tg_y, tg_w, tg_h, 12.0, pal.recessed);
+    ctx.srrect_a(tg_x, tg_y, tg_w, tg_h, 12.0, 1.0, pal.border_subtle);
+    let active_cx = if state.dark_mode { tg_x + 36.0 } else { tg_x + 12.0 };
+    ctx.circle(active_cx, tg_y + tg_h * 0.5, 9.5, if pal.dark { pal.pill_active } else { pal.surface });
+    let s = ctx.scale;
+    let sun_col = if state.dark_mode { pal.text_secondary } else { pal.text_primary };
+    let moon_col = if state.dark_mode { pal.text_primary } else { pal.text_secondary };
+    draw_icon_sun(ctx.pixmap, (tg_x + 12.0) * s, (tg_y + 12.0) * s, 11.5 * s, sun_col);
+    draw_icon_moon(ctx.pixmap, (tg_x + 36.0) * s, (tg_y + 12.0) * s, 11.0 * s, moon_col);
+    ctx.push_hit(tg_x - 2.0, tg_y - 4.0, tg_w + 4.0, tg_h + 8.0, UiAction::ToggleTheme);
 
     // ------------------------------------------------------------------
-    // Footer (32px)
+    // Minimal Footer (34px)
     // ------------------------------------------------------------------
-    let footer_h = 32.0;
+    let footer_h = 34.0;
     let footer_y = lh - footer_h;
-    ctx.rect(0.0, footer_y, lw, footer_h, BG_SURFACE);
-    ctx.rect(0.0, footer_y, lw, 1.0, BORDER_SUBTLE);
+    ctx.rect_a(0.0, footer_y, lw, 1.0, pal.divider.0, pal.divider.1);
 
     let f_lbl = format!("{} ({})", t.folders_prefix, state.rack.custom_scan_dirs.len());
-    let fw = ctx.measure(FontFace::Mono, 11.0, &f_lbl) + 14.0;
-    let hov_f = ctx.hovered(14.0, footer_y + 4.0, fw, 24.0);
+    let f_tw = ctx.measure(FontFace::SemiBold, 10.5, &f_lbl);
+    let fw = 12.0 + 13.0 + 6.0 + f_tw + 12.0;
+    let fy = footer_y + 5.0;
+    let hov_f = ctx.hovered(pad_x, fy, fw, 24.0);
     if state.folders_open || hov_f {
-        ctx.rrect(14.0, footer_y + 4.0, fw, 24.0, 4.0, BG_RECESSED);
-        ctx.srrect(14.0, footer_y + 4.0, fw, 24.0, 4.0, 1.0, BORDER_SUBTLE);
+        ctx.rrect(pad_x, fy, fw, 24.0, 12.0, pal.surface);
+        ctx.srrect_a(pad_x, fy, fw, 24.0, 12.0, 1.0, pal.border_subtle);
     }
-    ctx.text_center(
-        FontFace::Mono,
-        11.0,
-        14.0,
-        footer_y + 4.0,
-        fw,
-        24.0,
-        &f_lbl,
-        if state.folders_open || hov_f { TEXT_PRIMARY } else { TEXT_SECONDARY },
-    );
-    ctx.push_hit(14.0, footer_y + 4.0, fw, 24.0, UiAction::ToggleFoldersDrawer);
+    let f_col = if state.folders_open || hov_f {
+        pal.text_primary
+    } else {
+        pal.text_secondary
+    };
+    let s = ctx.scale;
+    draw_icon_folder(ctx.pixmap, (pad_x + 15.0) * s, (fy + 12.0) * s, 12.0 * s, f_col);
+    ctx.text(FontFace::SemiBold, 10.5, pad_x + 26.0, fy, 24.0, &f_lbl, f_col, None);
+    ctx.push_hit(pad_x, fy, fw, 24.0, UiAction::ToggleFoldersDrawer);
 
-    let pcount = format!("{} {}", state.scanned_plugins.len(), t.plugins_word);
+    // Right footer: plugins count + quick ID|EN toggle pill
+    let p_word = if state.scanned_plugins.len() == 1 {
+        t.plugin_singular
+    } else {
+        t.plugins_word
+    };
+    let pcount = format!("{} {p_word}", state.scanned_plugins.len());
     let pw = ctx.measure(FontFace::Mono, 10.0, &pcount);
-    ctx.text(FontFace::Mono, 10.0, lw - 14.0 - pw, footer_y, footer_h, &pcount, TEXT_SECONDARY, None);
+    ctx.text(FontFace::Mono, 10.0, lw - pad_x - pw, footer_y, footer_h, &pcount, pal.text_muted, None);
+
+    let lpill_w = 54.0;
+    let lpill_x = lw - pad_x - pw - 12.0 - lpill_w;
+    let lpill_y = footer_y + 6.0;
+    ctx.rrect(lpill_x, lpill_y, lpill_w, 22.0, 11.0, pal.recessed);
+    ctx.srrect_a(lpill_x, lpill_y, lpill_w, 22.0, 11.0, 1.0, pal.border_subtle);
+    for (li, (lbl, lv)) in [("ID", Lang::Id), ("EN", Lang::En)].iter().enumerate() {
+        let px = lpill_x + 2.0 + li as f32 * 25.0;
+        let act = state.lang == *lv;
+        if act {
+            ctx.rrect(px, lpill_y + 2.0, 25.0, 18.0, 9.0, pal.pill_active);
+        }
+        ctx.text_center(
+            FontFace::Mono,
+            9.5,
+            px,
+            lpill_y + 2.0,
+            25.0,
+            18.0,
+            lbl,
+            if act { pal.text_primary } else { pal.text_muted },
+        );
+        ctx.push_hit(px, lpill_y, 25.0, 22.0, UiAction::SetLang(*lv));
+    }
 
     // ------------------------------------------------------------------
-    // 3-Strip Hardware Rack Grid
+    // 2-Pane Studio Workspace Body
     // ------------------------------------------------------------------
-    let pad_x = 14.0;
-    let pad_y = 12.0;
-    let gap = 10.0;
-    let grid_y = topbar_h + pad_y;
-    let grid_h = (footer_y - pad_y - grid_y).max(160.0);
-    let strip_w = ((lw - pad_x * 2.0 - gap * 2.0) / 3.0).max(220.0);
+    let body_y = hdr_h;
+    let body_h = (footer_y - 12.0 - body_y).max(300.0);
+    let rail_w = 256.0;
+    let pane_gap = 14.0;
+    let card_gap = 10.0;
+    let card_h = (body_h - card_gap * 2.0) / 3.0;
 
+    // LEFT CHANNEL RAIL (3 stacked channel overview cards)
     for i in 0..3 {
-        let sx = pad_x + (strip_w + gap) * i as f32;
-        let sy = grid_y;
+        let cx = pad_x;
+        let cy = body_y + (card_h + card_gap) * i as f32;
+        let is_sel = i == sel;
+        let hov_card = ctx.hovered(cx, cy, rail_w, card_h);
         let vm_strip = &state.vm.strips[i];
         let rack_strip = &state.rack.strips[i];
-        let is_sleeping = state.sleeping[i];
-        let auto_sleep_on = rack_strip.auto_sleep;
+        let sleeping = state.sleeping[i] && rack_strip.auto_sleep && !rack_strip.plugins.is_empty();
 
-        ctx.rrect(sx, sy, strip_w, grid_h, 6.0, BG_SURFACE);
-        ctx.srrect(sx, sy, strip_w, grid_h, 6.0, 1.0, BORDER_SUBTLE);
+        if is_sel {
+            ctx.shadow(cx, cy, rail_w, card_h, 14.0, (pal.shadow_alpha as f32 * 0.72) as u8);
+            ctx.rrect(cx, cy, rail_w, card_h, 14.0, pal.elevated);
+            ctx.srrect_a(cx, cy, rail_w, card_h, 14.0, 1.25, pal.border_selected);
+            ctx.specular(cx, cy, rail_w, 14.0, pal.specular_alpha.saturating_add(12));
+        } else {
+            ctx.rrect(cx, cy, rail_w, card_h, 14.0, if hov_card { pal.hover } else { pal.surface });
+            ctx.srrect_a(
+                cx,
+                cy,
+                rail_w,
+                card_h,
+                14.0,
+                1.0,
+                if hov_card { pal.border_strong } else { pal.border_subtle },
+            );
+        }
 
-        let ix = sx + 12.0;
-        let iw = strip_w - 24.0;
-        let mut cy = sy + 12.0;
+        let ix = cx + 14.0;
+        let iw = rail_w - 28.0;
 
-        // Strip header: channel coord + label + INSERT amber focal button
-        let ch_txt = STRIP_CHANNELS[i];
-        let ch_w = ctx.measure(FontFace::Mono, 10.0, ch_txt);
-        ctx.text(FontFace::Mono, 10.0, ix, cy, 26.0, ch_txt, TEXT_MUTED, None);
+        // Card Row 1: channel badge + label + monochrome INSERT pill
+        let r1_y = cy + 13.0;
+        ctx.rrect(ix, r1_y + 3.0, 28.0, 18.0, 5.0, pal.recessed);
+        ctx.srrect_a(ix, r1_y + 3.0, 28.0, 18.0, 5.0, 1.0, pal.border_subtle);
+        ctx.text_center(FontFace::Mono, 9.5, ix, r1_y + 3.0, 28.0, 18.0, STRIP_CHANNELS[i], pal.text_muted);
 
-        let ins_w = (ctx.measure(FontFace::Bold, 10.0, t.insert) + 28.0).max(70.0);
+        let ins_tw = ctx.measure(FontFace::SemiBold, 9.5, t.insert);
+        let ins_w = (ins_tw + 26.0).max(66.0);
         let ins_x = ix + iw - ins_w;
         let lbl = strip_display_label(i, &vm_strip.label);
-        ctx.text(
-            FontFace::Bold,
-            13.0,
-            ix + ch_w + 7.0,
-            cy,
-            26.0,
+        ctx.text_tracked(
+            FontFace::SemiBold,
+            13.5,
+            ix + 36.0,
+            r1_y,
+            24.0,
             &lbl,
-            TEXT_PRIMARY,
-            Some((ins_x - (ix + ch_w + 15.0)).max(40.0)),
+            pal.text_primary,
+            -0.15,
+            Some((ins_x - (ix + 42.0)).max(30.0)),
         );
 
-        let hov_ins = state.vm.connected && ctx.hovered(ins_x, cy, ins_w, 26.0);
-        let ins_bg = if vm_strip.insert_on {
-            ACCENT_AMBER
-        } else if hov_ins {
-            BG_HOVER
+        let hov_ins = state.vm.connected && ctx.hovered(ins_x, r1_y, ins_w, 24.0);
+        if vm_strip.insert_on {
+            ctx.rrect(
+                ins_x,
+                r1_y,
+                ins_w,
+                24.0,
+                12.0,
+                if hov_ins { pal.cta_hover } else { pal.cta_bg },
+            );
         } else {
-            BG_RECESSED
-        };
-        let ins_bd = if vm_strip.insert_on {
-            ACCENT_AMBER_BORDER
-        } else if hov_ins {
-            BORDER_STRONG
-        } else {
-            BORDER_SUBTLE
-        };
-        let ins_fg = if vm_strip.insert_on {
-            BG_CANVAS
-        } else if state.vm.connected {
-            TEXT_SECONDARY
-        } else {
-            TEXT_MUTED
-        };
-        ctx.rrect(ins_x, cy, ins_w, 26.0, 4.0, ins_bg);
-        ctx.srrect(ins_x, cy, ins_w, 26.0, 4.0, 1.0, ins_bd);
+            ctx.rrect(
+                ins_x,
+                r1_y,
+                ins_w,
+                24.0,
+                12.0,
+                if hov_ins { pal.pill_active } else { pal.recessed },
+            );
+            ctx.srrect_a(ins_x, r1_y, ins_w, 24.0, 12.0, 1.0, pal.border_subtle);
+        }
+        let ins_cw = 6.0 + 5.0 + ins_tw;
+        let ins_cx = ins_x + (ins_w - ins_cw) * 0.5;
         ctx.circle(
-            ins_x + 11.0,
-            cy + 13.0,
-            3.0,
-            if vm_strip.insert_on { BG_CANVAS } else { TEXT_MUTED },
+            ins_cx + 3.0,
+            r1_y + 12.0,
+            2.8,
+            if vm_strip.insert_on { pal.ok_dot } else { pal.text_muted },
         );
-        ctx.text(FontFace::Bold, 10.0, ins_x + 19.0, cy, 26.0, t.insert, ins_fg, None);
+        ctx.text(
+            FontFace::SemiBold,
+            9.5,
+            ins_cx + 11.0,
+            r1_y,
+            24.0,
+            t.insert,
+            if vm_strip.insert_on { pal.cta_fg } else { pal.text_secondary },
+            None,
+        );
+
+        // Selecting the card works anywhere except directly on the INSERT pill.
+        ctx.push_hit(cx, cy, rail_w, card_h, UiAction::SelectStrip(i));
         if state.vm.connected {
             ctx.push_hit(
                 ins_x,
-                cy,
+                r1_y,
                 ins_w,
-                26.0,
+                24.0,
                 UiAction::ToggleVmField {
                     strip: i,
                     field: "insert",
@@ -836,97 +1127,11 @@ pub fn render_ui(
             );
         }
 
-        cy += 35.0;
-
-        // Unified segmented routing bar: MONO | A1 | B1 | MUTE | SLEEP (per-strip toggle!)
-        let seg_h = 24.0;
-        let seg_w = iw / 5.0;
-        ctx.rrect(ix, cy, iw, seg_h, 4.0, BG_RECESSED);
-        ctx.srrect(ix, cy, iw, seg_h, 4.0, 1.0, BORDER_SUBTLE);
-
-        let vm_segs: [(&str, &'static str, bool, bool); 4] = [
-            ("MONO", "mono", vm_strip.mono, false),
-            ("A1", "a1", vm_strip.a1, false),
-            ("B1", "b1", vm_strip.b1, false),
-            ("MUTE", "mute", vm_strip.mute, true),
-        ];
-        for (si, (label, field, on, is_mute)) in vm_segs.iter().enumerate() {
-            let rx = ix + seg_w * si as f32;
-            let hov = state.vm.connected && ctx.hovered(rx, cy, seg_w, seg_h);
-            if *on {
-                ctx.rect(
-                    rx + 1.0,
-                    cy + 1.0,
-                    seg_w - 1.0,
-                    seg_h - 2.0,
-                    if *is_mute { SIGNAL_CLIP_DIM } else { SIGNAL_OK_DIM },
-                );
-            } else if hov {
-                ctx.rect(rx + 1.0, cy + 1.0, seg_w - 1.0, seg_h - 2.0, BG_HOVER);
-            }
-            let fg = if !state.vm.connected {
-                TEXT_MUTED
-            } else if *on {
-                if *is_mute { SIGNAL_CLIP_TEXT } else { SIGNAL_OK_TEXT }
-            } else if hov {
-                TEXT_PRIMARY
-            } else {
-                TEXT_SECONDARY
-            };
-            ctx.text_center(FontFace::Mono, 9.5, rx, cy, seg_w, seg_h, label, fg);
-            ctx.rect(rx + seg_w, cy + 1.0, 1.0, seg_h - 2.0, BORDER_SUBTLE);
-            if state.vm.connected {
-                ctx.push_hit(
-                    rx,
-                    cy,
-                    seg_w,
-                    seg_h,
-                    UiAction::ToggleVmField {
-                        strip: i,
-                        field,
-                        next: !on,
-                    },
-                );
-            }
-        }
-
-        // Segment 5: per-strip Auto-Sleep DSP toggle
-        let sl_x = ix + seg_w * 4.0;
-        let hov_sl = ctx.hovered(sl_x, cy, seg_w, seg_h);
-        if auto_sleep_on {
-            ctx.rrect(sl_x + 1.0, cy + 1.0, seg_w - 2.0, seg_h - 2.0, 2.0, ACCENT_AMBER_DIM);
-        } else if hov_sl {
-            ctx.rrect(sl_x + 1.0, cy + 1.0, seg_w - 2.0, seg_h - 2.0, 2.0, BG_HOVER);
-        }
-        ctx.text_center(
-            FontFace::Mono,
-            9.5,
-            sl_x,
-            cy,
-            seg_w,
-            seg_h,
-            t.sleep_toggle,
-            if auto_sleep_on { ACCENT_AMBER_TEXT_SOFT } else { TEXT_MUTED },
-        );
-        ctx.push_hit(
-            sl_x,
-            cy,
-            seg_w,
-            seg_h,
-            UiAction::ToggleStripSleep {
-                strip: i,
-                next: !auto_sleep_on,
-            },
-        );
-
-        cy += seg_h + 9.0;
-
-        // Flush signal meters (IN / OUT) with hairline borders
-        ctx.rect(ix, cy, iw, 1.0, BORDER_SUBTLE);
-        let m_bar_x = ix + 30.0;
-        let m_db_w = 38.0;
-        let m_bar_w = (iw - 30.0 - m_db_w - 4.0).max(40.0);
-
+        // Card Row 2: slim pill stereo meters (IN / OUT)
+        let m_y = cy + (card_h * 0.5 - 11.0).max(44.0);
+        let m_bar_x = ix + 28.0;
+        let m_db_w = 34.0;
+        let m_bar_w = (iw - 28.0 - m_db_w - 6.0).max(50.0);
         for (row, (lbl_m, level, hold)) in [
             ("IN", state.meter_in[i], state.peak_in[i]),
             ("OUT", state.meter_out[i], state.peak_out[i]),
@@ -934,491 +1139,887 @@ pub fn render_ui(
         .iter()
         .enumerate()
         {
-            let ry = cy + 7.0 + row as f32 * 14.0;
-            ctx.text(FontFace::Mono, 10.0, ix, ry, 10.0, lbl_m, TEXT_SECONDARY, None);
-            ctx.rect(m_bar_x, ry, m_bar_w, 10.0, BG_RECESSED);
-
+            let ry = m_y + row as f32 * 14.0;
+            ctx.text(FontFace::Mono, 9.0, ix, ry, 10.0, lbl_m, pal.text_muted, None);
+            ctx.rrect(m_bar_x, ry + 2.0, m_bar_w, 6.0, 3.0, pal.recessed);
             let fill_w = db_to_norm(lin_to_db(*level)) * m_bar_w;
-            let green_end = db_to_norm(-6.0) * m_bar_w;
-            let amber_end = db_to_norm(-0.5) * m_bar_w;
-            if fill_w > 0.0 {
-                let gw = fill_w.min(green_end);
-                ctx.rect(m_bar_x, ry + 1.0, gw, 8.0, SIGNAL_OK);
-                if fill_w > green_end {
-                    let aw = (fill_w - green_end).min(amber_end - green_end);
-                    ctx.rect(m_bar_x + green_end, ry + 1.0, aw, 8.0, ACCENT_AMBER);
-                }
-                if fill_w > amber_end {
-                    ctx.rect(m_bar_x + amber_end, ry + 1.0, fill_w - amber_end, 8.0, SIGNAL_CLIP);
-                }
-            }
-            for tick in [-24.0f32, -12.0, -6.0] {
-                let tx = m_bar_x + db_to_norm(tick) * m_bar_w;
-                ctx.rect(tx, ry, 1.0, 10.0, BORDER_SUBTLE);
+            if fill_w > 1.0 {
+                let col = if *level >= 0.94 {
+                    pal.clip_dot
+                } else if *level >= 0.5 {
+                    pal.amber_dot
+                } else {
+                    pal.ok_dot
+                };
+                ctx.rrect(m_bar_x, ry + 2.0, fill_w.max(6.0).min(m_bar_w), 6.0, 3.0, col);
             }
             let hnorm = db_to_norm(lin_to_db(*hold));
-            if hnorm > 0.02 {
+            if hnorm > 0.03 {
                 let hx = (m_bar_x + hnorm * m_bar_w).min(m_bar_x + m_bar_w - 2.0);
-                ctx.rect(hx, ry, 2.0, 10.0, if *hold >= 0.96 { SIGNAL_CLIP } else { TEXT_PRIMARY });
+                ctx.rrect(hx, ry + 1.5, 2.0, 7.0, 1.0, if *hold >= 0.94 { pal.clip_dot } else { pal.text_primary });
             }
-
-            let db_str = if row == 1 && is_sleeping && auto_sleep_on && !rack_strip.plugins.is_empty() {
+            let db_str = if row == 1 && sleeping {
                 t.sleeping_state.to_string()
             } else {
                 fmt_db(*hold)
             };
-            let db_col = if row == 1 && is_sleeping && auto_sleep_on && !rack_strip.plugins.is_empty() {
-                ACCENT_AMBER_TEXT_SOFT
-            } else {
-                TEXT_SECONDARY
-            };
-            let dw = ctx.measure(FontFace::Mono, 9.5, &db_str);
-            ctx.text(FontFace::Mono, 9.5, ix + iw - dw, ry, 10.0, &db_str, db_col, None);
-        }
-
-        cy += 38.0;
-        ctx.rect(ix, cy, iw, 1.0, BORDER_SUBTLE);
-        cy += 9.0;
-
-        // Bottom Add Plugin wrap + optional inline browser
-        let browser_open = state.open_browser_strip == Some(i);
-        let browser_h = if browser_open { 148.0 } else { 0.0 };
-        let add_btn_h = 26.0;
-        let add_area_h = add_btn_h + if browser_open { 6.0 + browser_h } else { 0.0 };
-        let add_btn_y = sy + grid_h - 12.0 - add_area_h;
-
-        // Plugin slots list region
-        let slots_bottom = add_btn_y - 8.0;
-        let slots_h = (slots_bottom - cy).max(40.0);
-        if rack_strip.plugins.is_empty() {
-            ctx.text_center(
-                FontFace::Regular,
-                11.0,
-                ix,
-                cy,
-                iw,
-                slots_h.min(68.0),
-                t.no_plugins,
-                TEXT_MUTED,
-            );
-        } else {
-            let total = rack_strip.plugins.len();
-            let card_h = 62.0;
-            let card_gap = 7.0;
-            let max_scroll = ((total as f32 * (card_h + card_gap) - card_gap) - slots_h).max(0.0);
-            state.strip_scroll[i] = state.strip_scroll[i].clamp(0.0, max_scroll);
-            let mut slot_y = cy - state.strip_scroll[i];
-
-            for (idx, slot) in rack_strip.plugins.iter().enumerate() {
-                if slot_y + card_h >= cy && slot_y <= slots_bottom {
-                    let vis_y = slot_y.max(cy);
-                    let vis_h = (slot_y + card_h).min(slots_bottom) - vis_y;
-                    if vis_h >= 18.0 {
-                        ctx.rrect(ix, slot_y, iw, card_h, 4.0, BG_RECESSED);
-                        ctx.srrect(
-                            ix,
-                            slot_y,
-                            iw,
-                            card_h,
-                            4.0,
-                            1.0,
-                            if slot.bypassed { BORDER_STRONG } else { BORDER_SUBTLE },
-                        );
-
-                        // LED bypass toggle
-                        ctx.circle(
-                            ix + 14.0,
-                            slot_y + 18.0,
-                            4.0,
-                            if slot.bypassed { TEXT_MUTED } else { ACCENT_AMBER },
-                        );
-                        ctx.push_hit(
-                            ix + 2.0,
-                            slot_y + 4.0,
-                            26.0,
-                            28.0,
-                            UiAction::ToggleSlotBypass {
-                                strip: i,
-                                slot_id: slot.id.clone(),
-                                next: !slot.bypassed,
-                            },
-                        );
-
-                        // Format tag on right
-                        let fmt_txt = match slot.format {
-                            PluginFormat::Vst2 => "VST2",
-                            PluginFormat::Vst3 => "VST3",
-                        };
-                        let fw = ctx.measure(FontFace::Mono, 10.0, fmt_txt);
-                        ctx.text(
-                            FontFace::Mono,
-                            10.0,
-                            ix + iw - fw - 8.0,
-                            slot_y + 4.0,
-                            28.0,
-                            fmt_txt,
-                            if slot.format == PluginFormat::Vst3 { VST3_TEXT } else { TEXT_MUTED },
-                            None,
-                        );
-
-                        // Plugin name
-                        ctx.text(
-                            FontFace::Bold,
-                            12.0,
-                            ix + 29.0,
-                            slot_y + 4.0,
-                            28.0,
-                            &slot.name,
-                            if slot.bypassed { TEXT_MUTED } else { TEXT_PRIMARY },
-                            Some((iw - 29.0 - fw - 16.0).max(40.0)),
-                        );
-
-                        // Divider
-                        ctx.rect(ix + 1.0, slot_y + 34.0, iw - 2.0, 1.0, DIVIDER_SLOT);
-
-                        // Actions row: UI | (optional ↑ ↓) | ×
-                        let ay = slot_y + 36.0;
-                        let ah = 24.0;
-                        let del_x = ix + iw - 28.0;
-                        let ui_right = if total > 1 { del_x - 52.0 } else { del_x - 4.0 };
-                        let ui_w = (ui_right - (ix + 4.0)).max(36.0);
-
-                        if ctx.hovered(ix + 4.0, ay, ui_w, ah) {
-                            ctx.rrect(ix + 4.0, ay, ui_w, ah, 3.0, BG_HOVER);
-                        }
-                        ctx.text(
-                            FontFace::Bold,
-                            10.0,
-                            ix + 12.0,
-                            ay,
-                            ah,
-                            "UI",
-                            if ctx.hovered(ix + 4.0, ay, ui_w, ah) {
-                                TEXT_PRIMARY
-                            } else {
-                                TEXT_SECONDARY
-                            },
-                            None,
-                        );
-                        ctx.push_hit(
-                            ix + 4.0,
-                            ay,
-                            ui_w,
-                            ah,
-                            UiAction::OpenSlotUi {
-                                strip: i,
-                                slot_id: slot.id.clone(),
-                            },
-                        );
-
-                        if total > 1 {
-                            let up_x = del_x - 50.0;
-                            let dn_x = del_x - 25.0;
-                            if idx > 0 && ctx.hovered(up_x, ay, 24.0, ah) {
-                                ctx.rrect(up_x, ay, 24.0, ah, 3.0, BG_HOVER);
-                            }
-                            ctx.text_center(
-                                FontFace::Mono,
-                                11.0,
-                                up_x,
-                                ay,
-                                24.0,
-                                ah,
-                                "\u{2191}",
-                                if idx == 0 { TEXT_MUTED } else { TEXT_SECONDARY },
-                            );
-                            if idx > 0 {
-                                ctx.push_hit(
-                                    up_x,
-                                    ay,
-                                    24.0,
-                                    ah,
-                                    UiAction::MoveSlot {
-                                        strip: i,
-                                        slot_id: slot.id.clone(),
-                                        delta: -1,
-                                    },
-                                );
-                            }
-
-                            if idx + 1 < total && ctx.hovered(dn_x, ay, 24.0, ah) {
-                                ctx.rrect(dn_x, ay, 24.0, ah, 3.0, BG_HOVER);
-                            }
-                            ctx.text_center(
-                                FontFace::Mono,
-                                11.0,
-                                dn_x,
-                                ay,
-                                24.0,
-                                ah,
-                                "\u{2193}",
-                                if idx + 1 == total { TEXT_MUTED } else { TEXT_SECONDARY },
-                            );
-                            if idx + 1 < total {
-                                ctx.push_hit(
-                                    dn_x,
-                                    ay,
-                                    24.0,
-                                    ah,
-                                    UiAction::MoveSlot {
-                                        strip: i,
-                                        slot_id: slot.id.clone(),
-                                        delta: 1,
-                                    },
-                                );
-                            }
-                        }
-
-                        let hov_del = ctx.hovered(del_x, ay, 24.0, ah);
-                        if hov_del {
-                            ctx.rrect(del_x, ay, 24.0, ah, 3.0, SIGNAL_CLIP_DIM);
-                        }
-                        ctx.text_center(
-                            FontFace::Regular,
-                            13.0,
-                            del_x,
-                            ay,
-                            24.0,
-                            ah,
-                            "\u{00d7}",
-                            if hov_del { SIGNAL_CLIP_TEXT } else { TEXT_SECONDARY },
-                        );
-                        ctx.push_hit(
-                            del_x,
-                            ay,
-                            24.0,
-                            ah,
-                            UiAction::RemoveSlot {
-                                strip: i,
-                                slot_id: slot.id.clone(),
-                            },
-                        );
-                    }
-                }
-                slot_y += card_h + card_gap;
-            }
-        }
-
-        // + Plugin / Close button
-        let hov_add = ctx.hovered(ix, add_btn_y, iw, add_btn_h);
-        ctx.rrect(
-            ix,
-            add_btn_y,
-            iw,
-            add_btn_h,
-            4.0,
-            if browser_open || hov_add { BG_RECESSED } else { BG_SURFACE },
-        );
-        ctx.srrect(
-            ix,
-            add_btn_y,
-            iw,
-            add_btn_h,
-            4.0,
-            1.0,
-            if browser_open || hov_add { BORDER_STRONG } else { BORDER_SUBTLE },
-        );
-        ctx.text_center(
-            FontFace::Bold,
-            11.0,
-            ix,
-            add_btn_y,
-            iw,
-            add_btn_h,
-            if browser_open { t.close } else { t.add_plugin },
-            if browser_open || hov_add { TEXT_PRIMARY } else { TEXT_SECONDARY },
-        );
-        ctx.push_hit(ix, add_btn_y, iw, add_btn_h, UiAction::ToggleBrowser { strip: i });
-
-        // Inline plugin search browser
-        if browser_open {
-            let py = add_btn_y + add_btn_h + 6.0;
-            ctx.rrect(ix, py, iw, browser_h, 4.0, BG_RECESSED);
-            ctx.srrect(ix, py, iw, browser_h, 4.0, 1.0, BORDER_STRONG);
-
-            // Search box
-            let sbx = ix + 6.0;
-            let sby = py + 6.0;
-            let sbw = iw - 12.0;
-            ctx.rrect(sbx, sby, sbw, 26.0, 4.0, BG_CANVAS);
-            ctx.srrect(
-                sbx,
-                sby,
-                sbw,
-                26.0,
-                4.0,
-                1.0,
-                if state.text_focus == TextFocus::BrowserSearch {
-                    ACCENT_AMBER
-                } else {
-                    BORDER_SUBTLE
-                },
-            );
-            let q_disp = if state.browser_query.is_empty() {
-                t.filter_placeholder
-            } else {
-                &state.browser_query
-            };
+            let dw = ctx.measure(FontFace::Mono, 9.0, &db_str);
             ctx.text(
                 FontFace::Mono,
-                10.5,
-                sbx + 8.0,
-                sby,
-                26.0,
-                q_disp,
-                if state.browser_query.is_empty() { TEXT_MUTED } else { TEXT_PRIMARY },
-                Some(sbw - 16.0),
+                9.0,
+                ix + iw - dw,
+                ry,
+                10.0,
+                &db_str,
+                if row == 1 && sleeping { pal.amber_fg } else { pal.text_muted },
+                None,
             );
-            ctx.push_hit(sbx, sby, sbw, 26.0, UiAction::FocusBrowserInput);
+        }
 
-            let matches: Vec<(usize, String, PluginFormat)> = state
-                .matching_plugins()
-                .into_iter()
-                .map(|(orig_i, p)| (orig_i, p.name.clone(), p.format))
-                .collect();
-            let list_y = sby + 31.0;
-            let list_h = browser_h - 43.0;
-            if matches.is_empty() {
-                ctx.text_center(
-                    FontFace::Regular,
-                    10.5,
-                    sbx,
-                    list_y,
-                    sbw,
-                    list_h,
-                    if state.scanned_plugins.is_empty() { t.run_scan_first } else { t.no_match },
-                    TEXT_MUTED,
+        // Card Row 3: plugin count chip + active routing micro-chips
+        let r3_y = cy + card_h - 30.0;
+        let pc = rack_strip.plugins.len();
+        let cnt_txt = if pc == 0 {
+            t.empty_short.to_string()
+        } else if pc == 1 {
+            format!("1 {}", t.plugin_singular)
+        } else {
+            format!("{pc} {}", t.plugins_word)
+        };
+        let cw = ctx.measure(FontFace::Mono, 9.5, &cnt_txt) + 12.0;
+        ctx.rrect(ix, r3_y, cw, 18.0, 5.0, pal.recessed);
+        ctx.text_center(
+            FontFace::Mono,
+            9.5,
+            ix,
+            r3_y,
+            cw,
+            18.0,
+            &cnt_txt,
+            if pc == 0 { pal.text_muted } else { pal.text_secondary },
+        );
+
+        let mut mx = ix + iw;
+        let draw_micro = |ctx: &mut DrawCtx<'_>, mx: &mut f32, txt: &str, bg: (Rgb, u8), fg: Rgb| {
+            let w = ctx.measure(FontFace::Mono, 8.5, txt) + 10.0;
+            *mx -= w;
+            ctx.rrect_a(*mx, r3_y, w, 18.0, 5.0, bg);
+            ctx.text_center(FontFace::Mono, 8.5, *mx, r3_y, w, 18.0, txt, fg);
+            *mx -= 4.0;
+        };
+        if sleeping {
+            draw_micro(&mut ctx, &mut mx, "SLEEP", pal.amber_bg, pal.amber_fg);
+        }
+        if vm_strip.mute {
+            draw_micro(&mut ctx, &mut mx, "MUTE", pal.clip_bg, pal.clip_fg);
+        }
+        if vm_strip.b1 {
+            draw_micro(&mut ctx, &mut mx, "B1", pal.ok_bg, pal.ok_fg);
+        }
+        if vm_strip.a1 {
+            draw_micro(&mut ctx, &mut mx, "A1", pal.ok_bg, pal.ok_fg);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // RIGHT ACTIVE WORKSPACE PANE
+    // ------------------------------------------------------------------
+    let wx = pad_x + rail_w + pane_gap;
+    let wy = body_y;
+    let ww = (lw - wx - pad_x).max(320.0);
+    let wh = body_h;
+
+    ctx.shadow(wx, wy, ww, wh, 14.0, (pal.shadow_alpha as f32 * 0.55) as u8);
+    ctx.rrect(wx, wy, ww, wh, 14.0, pal.surface);
+    ctx.srrect_a(wx, wy, ww, wh, 14.0, 1.0, pal.border_subtle);
+    ctx.specular(wx, wy, ww, 14.0, pal.specular_alpha);
+
+    let rx = wx + 20.0;
+    let rw = ww - 40.0;
+    let mut ry = wy + 18.0;
+
+    let vm_strip = &state.vm.strips[sel];
+    let rack_strip = &state.rack.strips[sel];
+    let is_sleeping = state.sleeping[sel];
+    let auto_sleep_on = rack_strip.auto_sleep;
+
+    // Header: Large channel title + CH badge + device subtitle + segmented routing capsule
+    let seg_labels = ["MONO", "A1", "B1", "MUTE", t.sleep_toggle];
+    let seg_ws: Vec<f32> = seg_labels
+        .iter()
+        .map(|s_lbl| (ctx.measure(FontFace::SemiBold, 10.0, s_lbl) + 18.0).max(40.0))
+        .collect();
+    let seg_bar_w: f32 = seg_ws.iter().sum::<f32>() + 6.0;
+    let seg_bar_h = 32.0;
+    let seg_bar_x = rx + rw - seg_bar_w;
+    let seg_bar_y = ry + 6.0;
+
+    let active_lbl = strip_display_label(sel, &vm_strip.label);
+    let title_max_w = (seg_bar_x - rx - 66.0).max(80.0);
+    let title_w = ctx
+        .measure_tracked(FontFace::Bold, 19.0, &active_lbl, -0.35)
+        .min(title_max_w);
+    ctx.text_tracked(
+        FontFace::Bold,
+        19.0,
+        rx,
+        ry,
+        24.0,
+        &active_lbl,
+        pal.text_primary,
+        -0.35,
+        Some(title_max_w),
+    );
+    let ch_badge = format!("CH {}", STRIP_CHANNELS[sel]);
+    let ch_bw = ctx.measure(FontFace::Mono, 9.5, &ch_badge) + 12.0;
+    ctx.rrect(rx + title_w + 10.0, ry + 3.0, ch_bw, 18.0, 5.0, pal.recessed);
+    ctx.srrect_a(rx + title_w + 10.0, ry + 3.0, ch_bw, 18.0, 5.0, 1.0, pal.border_subtle);
+    ctx.text_center(FontFace::Mono, 9.5, rx + title_w + 10.0, ry + 3.0, ch_bw, 18.0, &ch_badge, pal.text_muted);
+
+    if !vm_strip.device_name.is_empty() {
+        ctx.text(
+            FontFace::Regular,
+            11.0,
+            rx,
+            ry + 25.0,
+            18.0,
+            &vm_strip.device_name,
+            pal.text_muted,
+            Some((seg_bar_x - rx - 14.0).max(100.0)),
+        );
+    } else {
+        ctx.text(
+            FontFace::Regular,
+            11.0,
+            rx,
+            ry + 25.0,
+            18.0,
+            if vm_strip.insert_on { t.insert_active_sub } else { t.insert_bypassed_sub },
+            pal.text_muted,
+            Some((seg_bar_x - rx - 14.0).max(100.0)),
+        );
+    }
+
+    // Style.ai.id Segmented Routing Capsule: MONO | A1 | B1 | MUTE | SLEEP
+    ctx.rrect(seg_bar_x, seg_bar_y, seg_bar_w, seg_bar_h, 16.0, pal.recessed);
+    ctx.srrect_a(seg_bar_x, seg_bar_y, seg_bar_w, seg_bar_h, 16.0, 1.0, pal.border_subtle);
+    let mut sx = seg_bar_x + 3.0;
+    let sy_in = seg_bar_y + 3.0;
+    let sh_in = 26.0;
+    let vm_defs: [(&'static str, bool, bool); 4] = [
+        ("mono", vm_strip.mono, false),
+        ("a1", vm_strip.a1, false),
+        ("b1", vm_strip.b1, false),
+        ("mute", vm_strip.mute, true),
+    ];
+    for (si, (field, on, is_mute)) in vm_defs.iter().enumerate() {
+        let w = seg_ws[si];
+        let hov = state.vm.connected && ctx.hovered(sx, sy_in, w, sh_in);
+        if *on {
+            ctx.rrect_a(sx, sy_in, w, sh_in, 13.0, if *is_mute { pal.clip_bg } else { pal.ok_bg });
+        } else if hov {
+            ctx.rrect(sx, sy_in, w, sh_in, 13.0, pal.hover);
+        }
+        let fg = if !state.vm.connected {
+            pal.text_muted
+        } else if *on {
+            if *is_mute { pal.clip_fg } else { pal.ok_fg }
+        } else if hov {
+            pal.text_primary
+        } else {
+            pal.text_secondary
+        };
+        ctx.text_center(FontFace::SemiBold, 10.0, sx, sy_in, w, sh_in, seg_labels[si], fg);
+        if state.vm.connected {
+            ctx.push_hit(
+                sx,
+                sy_in,
+                w,
+                sh_in,
+                UiAction::ToggleVmField {
+                    strip: sel,
+                    field,
+                    next: !on,
+                },
+            );
+        }
+        sx += w;
+    }
+    let sl_w = seg_ws[4];
+    let hov_sl = ctx.hovered(sx, sy_in, sl_w, sh_in);
+    if auto_sleep_on {
+        ctx.rrect_a(sx, sy_in, sl_w, sh_in, 13.0, pal.amber_bg);
+    } else if hov_sl {
+        ctx.rrect(sx, sy_in, sl_w, sh_in, 13.0, pal.hover);
+    }
+    ctx.text_center(
+        FontFace::SemiBold,
+        10.0,
+        sx,
+        sy_in,
+        sl_w,
+        sh_in,
+        seg_labels[4],
+        if auto_sleep_on { pal.amber_fg } else { pal.text_muted },
+    );
+    ctx.push_hit(
+        sx,
+        sy_in,
+        sl_w,
+        sh_in,
+        UiAction::ToggleStripSleep {
+            strip: sel,
+            next: !auto_sleep_on,
+        },
+    );
+
+    ry += 54.0;
+
+    // Precision Stereo Meter Bar
+    let mb_h = 48.0;
+    ctx.rrect(rx, ry, rw, mb_h, 10.0, pal.recessed);
+    ctx.srrect_a(rx, ry, rw, mb_h, 10.0, 1.0, pal.border_subtle);
+    let m_bar_x = rx + 44.0;
+    let m_db_w = 48.0;
+    let m_bar_w = (rw - 44.0 - m_db_w - 14.0).max(80.0);
+    for (row, (lbl_m, level, hold)) in [
+        ("IN", state.meter_in[sel], state.peak_in[sel]),
+        ("OUT", state.meter_out[sel], state.peak_out[sel]),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let mr_y = ry + 9.0 + row as f32 * 19.0;
+        ctx.text(FontFace::Mono, 9.5, rx + 14.0, mr_y, 11.0, lbl_m, pal.text_secondary, None);
+        ctx.rrect_a(m_bar_x, mr_y + 2.0, m_bar_w, 7.0, 3.5, pal.border_subtle);
+        let fill_w = db_to_norm(lin_to_db(*level)) * m_bar_w;
+        let green_end = db_to_norm(-6.0) * m_bar_w;
+        let amber_end = db_to_norm(-0.5) * m_bar_w;
+        if fill_w > 1.0 {
+            ctx.rrect(
+                m_bar_x,
+                mr_y + 2.0,
+                fill_w.min(green_end).max(5.0),
+                7.0,
+                3.5,
+                pal.ok_dot,
+            );
+            if fill_w > green_end {
+                ctx.rrect(
+                    m_bar_x + green_end,
+                    mr_y + 2.0,
+                    (fill_w - green_end).min(amber_end - green_end),
+                    7.0,
+                    2.0,
+                    pal.amber_dot,
                 );
+            }
+            if fill_w > amber_end {
+                ctx.rrect(
+                    m_bar_x + amber_end,
+                    mr_y + 2.0,
+                    fill_w - amber_end,
+                    7.0,
+                    2.0,
+                    pal.clip_dot,
+                );
+            }
+        }
+        for tick in [-24.0f32, -12.0, -6.0] {
+            let tx = m_bar_x + db_to_norm(tick) * m_bar_w;
+            ctx.rect_a(tx, mr_y + 2.0, 1.0, 7.0, pal.divider.0, 38);
+        }
+        let hnorm = db_to_norm(lin_to_db(*hold));
+        if hnorm > 0.02 {
+            let hx = (m_bar_x + hnorm * m_bar_w).min(m_bar_x + m_bar_w - 2.0);
+            ctx.rrect(hx, mr_y + 1.0, 2.0, 9.0, 1.0, if *hold >= 0.96 { pal.clip_dot } else { pal.text_primary });
+        }
+        let sleeping_here = row == 1 && is_sleeping && auto_sleep_on && !rack_strip.plugins.is_empty();
+        let db_str = if sleeping_here {
+            t.sleeping_state.to_string()
+        } else {
+            fmt_db(*hold)
+        };
+        let dw = ctx.measure(FontFace::Mono, 9.5, &db_str);
+        ctx.text(
+            FontFace::Mono,
+            9.5,
+            rx + rw - 14.0 - dw,
+            mr_y,
+            11.0,
+            &db_str,
+            if sleeping_here { pal.amber_fg } else { pal.text_secondary },
+            None,
+        );
+    }
+
+    ry += mb_h + 16.0;
+
+    // Chain Toolbar: "Plugin Chain [N]"   [+ Add Plugin]
+    let browser_open = state.open_browser_strip == Some(sel);
+    ctx.text_tracked(FontFace::SemiBold, 13.0, rx, ry, 28.0, t.chain_heading, pal.text_primary, -0.15, None);
+    let ch_tw = ctx.measure_tracked(FontFace::SemiBold, 13.0, t.chain_heading, -0.15);
+    let cnt_str = rack_strip.plugins.len().to_string();
+    let badge_w = (ctx.measure(FontFace::Mono, 10.0, &cnt_str) + 12.0).max(20.0);
+    ctx.rrect(rx + ch_tw + 8.0, ry + 5.0, badge_w, 18.0, 9.0, pal.recessed);
+    ctx.srrect_a(rx + ch_tw + 8.0, ry + 5.0, badge_w, 18.0, 9.0, 1.0, pal.border_subtle);
+    ctx.text_center(FontFace::Mono, 10.0, rx + ch_tw + 8.0, ry + 5.0, badge_w, 18.0, &cnt_str, pal.text_secondary);
+
+    let show_toolbar_add = browser_open || !rack_strip.plugins.is_empty();
+    if show_toolbar_add {
+        let add_lbl = if browser_open { t.close } else { t.add_plugin };
+        let add_tw = ctx.measure(FontFace::SemiBold, 11.0, add_lbl);
+        let add_w = 12.0 + 11.0 + 6.0 + add_tw + 14.0;
+        let add_x = rx + rw - add_w;
+        let hov_add = ctx.hovered(add_x, ry, add_w, 28.0);
+        if browser_open {
+            ctx.rrect(add_x, ry, add_w, 28.0, 14.0, if hov_add { pal.cta_hover } else { pal.cta_bg });
+        } else {
+            ctx.rrect(add_x, ry, add_w, 28.0, 14.0, if hov_add { pal.hover } else { pal.recessed });
+            ctx.srrect_a(
+                add_x,
+                ry,
+                add_w,
+                28.0,
+                14.0,
+                1.0,
+                if hov_add { pal.border_strong } else { pal.border_subtle },
+            );
+        }
+        let add_fg = if browser_open { pal.cta_fg } else { pal.text_primary };
+        let s = ctx.scale;
+        if browser_open {
+            draw_icon_close(ctx.pixmap, (add_x + 16.0) * s, (ry + 14.0) * s, 10.5 * s, add_fg);
+        } else {
+            draw_icon_plus(ctx.pixmap, (add_x + 16.0) * s, (ry + 14.0) * s, 11.0 * s, add_fg);
+        }
+        ctx.text(FontFace::SemiBold, 11.0, add_x + 26.0, ry, 28.0, add_lbl, add_fg, None);
+        ctx.push_hit(add_x, ry, add_w, 28.0, UiAction::ToggleBrowser { strip: sel });
+    }
+
+    ry += 38.0;
+
+    // Body area: either Inline 2-Column Plugin Browser OR Single-Row Plugin Cards
+    let list_h = (wy + wh - 18.0 - ry).max(120.0);
+
+    if browser_open {
+        ctx.rrect(rx, ry, rw, list_h, 10.0, pal.recessed);
+        ctx.srrect_a(rx, ry, rw, list_h, 10.0, 1.0, pal.border_strong);
+
+        // Top toolbar inside browser: Search field + Segmented Format Filter (All | VST3 | VST2)
+        let pad_b = 10.0;
+        let top_by = ry + pad_b;
+        let cnt_all = state.scanned_plugins.len();
+        let cnt_v3 = state
+            .scanned_plugins
+            .iter()
+            .filter(|p| p.format == PluginFormat::Vst3)
+            .count();
+        let cnt_v2 = cnt_all.saturating_sub(cnt_v3);
+
+        let f_defs: [(BrowserFilter, &str, usize); 3] = [
+            (BrowserFilter::All, t.filter_all, cnt_all),
+            (BrowserFilter::Vst3, "VST3", cnt_v3),
+            (BrowserFilter::Vst2, "VST2", cnt_v2),
+        ];
+        let f_ws: Vec<f32> = f_defs
+            .iter()
+            .map(|(_, l, n)| {
+                let lw_t = ctx.measure(FontFace::SemiBold, 10.0, l);
+                let nw_t = ctx.measure(FontFace::Mono, 9.0, &n.to_string());
+                lw_t + 6.0 + nw_t + 20.0
+            })
+            .collect();
+        let fbar_w: f32 = f_ws.iter().sum::<f32>() + 5.0;
+        let fbar_x = rx + rw - pad_b - fbar_w;
+        ctx.rrect(fbar_x, top_by, fbar_w, 30.0, 15.0, pal.canvas);
+        ctx.srrect_a(fbar_x, top_by, fbar_w, 30.0, 15.0, 1.0, pal.border_subtle);
+
+        let mut fx = fbar_x + 2.5;
+        for (fi, (fv, flbl, fcnt)) in f_defs.iter().enumerate() {
+            let w = f_ws[fi];
+            let active = state.browser_filter == *fv;
+            let hov = ctx.hovered(fx, top_by + 2.5, w, 25.0);
+            if active {
+                ctx.rrect(fx, top_by + 2.5, w, 25.0, 12.5, pal.pill_active);
+            } else if hov {
+                ctx.rrect(fx, top_by + 2.5, w, 25.0, 12.5, pal.hover);
+            }
+            let l_tw = ctx.measure(FontFace::SemiBold, 10.0, flbl);
+            let n_str = fcnt.to_string();
+            let n_tw = ctx.measure(FontFace::Mono, 9.0, &n_str);
+            let cx_start = fx + (w - (l_tw + 6.0 + n_tw)) * 0.5;
+            ctx.text(
+                FontFace::SemiBold,
+                10.0,
+                cx_start,
+                top_by + 2.5,
+                25.0,
+                flbl,
+                if active { pal.text_primary } else { pal.text_secondary },
+                None,
+            );
+            ctx.text(
+                FontFace::Mono,
+                9.0,
+                cx_start + l_tw + 6.0,
+                top_by + 2.5,
+                25.0,
+                &n_str,
+                if active { pal.text_secondary } else { pal.text_muted },
+                None,
+            );
+            ctx.push_hit(fx, top_by, w, 30.0, UiAction::SetBrowserFilter(*fv));
+            fx += w;
+        }
+
+        // Search input box
+        let sbx = rx + pad_b;
+        let sbw = (fbar_x - sbx - 10.0).max(120.0);
+        ctx.rrect(sbx, top_by, sbw, 30.0, 8.0, pal.canvas);
+        ctx.srrect_a(
+            sbx,
+            top_by,
+            sbw,
+            30.0,
+            8.0,
+            1.0,
+            if state.text_focus == TextFocus::BrowserSearch {
+                pal.border_strong
             } else {
-                let row_h = 24.0;
-                let max_b_scroll = ((matches.len() as f32 * row_h) - list_h).max(0.0);
-                state.browser_scroll = state.browser_scroll.clamp(0.0, max_b_scroll);
-                let start_idx = (state.browser_scroll / row_h).floor() as usize;
-                let visible_rows = (list_h / row_h).ceil() as usize + 1;
-                for (row_offset, (orig_i, name, fmt)) in
-                    matches.iter().skip(start_idx).take(visible_rows).enumerate()
-                {
-                    let ry = list_y + row_offset as f32 * row_h;
-                    if ry + row_h > py + browser_h - 4.0 {
+                pal.border_subtle
+            },
+        );
+        let s = ctx.scale;
+        draw_icon_search(ctx.pixmap, (sbx + 14.0) * s, (top_by + 15.0) * s, 12.5 * s, pal.text_muted);
+        let q_disp = if state.browser_query.is_empty() {
+            t.filter_placeholder
+        } else {
+            &state.browser_query
+        };
+        ctx.text(
+            FontFace::Regular,
+            11.0,
+            sbx + 28.0,
+            top_by,
+            30.0,
+            q_disp,
+            if state.browser_query.is_empty() { pal.text_muted } else { pal.text_primary },
+            Some(sbw - 38.0),
+        );
+        if state.text_focus == TextFocus::BrowserSearch {
+            let qw = if state.browser_query.is_empty() {
+                0.0
+            } else {
+                ctx.measure(FontFace::Regular, 11.0, &state.browser_query)
+            };
+            let caret_x = (sbx + 29.0 + qw).min(sbx + sbw - 10.0);
+            ctx.rect(caret_x, top_by + 8.0, 1.2, 14.0, pal.text_primary);
+        }
+        ctx.push_hit(sbx, top_by, sbw, 30.0, UiAction::FocusBrowserInput);
+
+        // 2-column scrollable plugin grid
+        let matches: Vec<(usize, String, PluginFormat)> = state
+            .matching_plugins()
+            .into_iter()
+            .map(|(oi, p)| (oi, p.name.clone(), p.format))
+            .collect();
+        let grid_y = top_by + 40.0;
+        let grid_h = (ry + list_h - pad_b - grid_y).max(40.0);
+        if matches.is_empty() {
+            ctx.text_center(
+                FontFace::Regular,
+                11.5,
+                rx + pad_b,
+                grid_y,
+                rw - pad_b * 2.0,
+                grid_h,
+                if state.scanned_plugins.is_empty() { t.run_scan_first } else { t.no_match },
+                pal.text_muted,
+            );
+        } else {
+            let col_gap = 8.0;
+            let row_gap = 8.0;
+            let item_h = 36.0;
+            let col_w = (rw - pad_b * 2.0 - col_gap) * 0.5;
+            let total_rows = (matches.len() + 1) / 2;
+            let max_scroll = ((total_rows as f32 * (item_h + row_gap) - row_gap) - grid_h).max(0.0);
+            state.browser_scroll = state.browser_scroll.clamp(0.0, max_scroll);
+            let start_row = (state.browser_scroll / (item_h + row_gap)).floor() as usize;
+            let visible_rows = (grid_h / (item_h + row_gap)).ceil() as usize + 1;
+
+            for r_off in 0..visible_rows {
+                let row_idx = start_row + r_off;
+                let iy = grid_y + (row_idx as f32 * (item_h + row_gap)) - state.browser_scroll;
+                if iy + item_h < grid_y || iy > grid_y + grid_h {
+                    continue;
+                }
+                if iy + item_h > ry + list_h - 4.0 {
+                    break;
+                }
+                for col in 0..2 {
+                    let Some((orig_i, name, fmt)) = matches.get(row_idx * 2 + col) else {
                         break;
-                    }
-                    let hov = ctx.hovered(sbx, ry, sbw, row_h);
-                    if hov {
-                        ctx.rrect(sbx, ry, sbw, row_h, 3.0, BG_HOVER);
-                    }
-                    let ft = match fmt {
-                        PluginFormat::Vst2 => "VST2",
-                        PluginFormat::Vst3 => "VST3",
                     };
-                    let ftw = ctx.measure(FontFace::Mono, 9.5, ft);
-                    ctx.text(
-                        FontFace::Regular,
-                        10.5,
-                        sbx + 7.0,
-                        ry,
-                        row_h,
-                        name,
-                        TEXT_PRIMARY,
-                        Some((sbw - ftw - 22.0).max(40.0)),
+                    let ix = rx + pad_b + col as f32 * (col_w + col_gap);
+                    let hov = ctx.hovered(ix, iy, col_w, item_h);
+                    ctx.rrect(ix, iy, col_w, item_h, 8.0, if hov { pal.hover } else { pal.surface });
+                    ctx.srrect_a(
+                        ix,
+                        iy,
+                        col_w,
+                        item_h,
+                        8.0,
+                        1.0,
+                        if hov { pal.border_strong } else { pal.border_subtle },
+                    );
+                    let is_v3 = *fmt == PluginFormat::Vst3;
+                    let ft = if is_v3 { "VST3" } else { "VST2" };
+                    let badge_w = 34.0;
+                    let bx = ix + col_w - badge_w - 8.0;
+                    if is_v3 {
+                        ctx.rrect_a(bx, iy + 9.0, badge_w, 18.0, 5.0, pal.sky_bg);
+                    } else {
+                        ctx.rrect(bx, iy + 9.0, badge_w, 18.0, 5.0, pal.recessed);
+                    }
+                    ctx.text_center(
+                        FontFace::Mono,
+                        8.5,
+                        bx,
+                        iy + 9.0,
+                        badge_w,
+                        18.0,
+                        ft,
+                        if is_v3 { pal.sky_fg } else { pal.text_muted },
                     );
                     ctx.text(
-                        FontFace::Mono,
-                        9.5,
-                        sbx + sbw - ftw - 7.0,
-                        ry,
-                        row_h,
-                        ft,
-                        if *fmt == PluginFormat::Vst3 { VST3_TEXT } else { TEXT_MUTED },
-                        None,
+                        FontFace::SemiBold,
+                        11.5,
+                        ix + 11.0,
+                        iy,
+                        item_h,
+                        name,
+                        pal.text_primary,
+                        Some((bx - ix - 18.0).max(40.0)),
                     );
                     ctx.push_hit(
-                        sbx,
-                        ry,
-                        sbw,
-                        row_h,
+                        ix,
+                        iy,
+                        col_w,
+                        item_h,
                         UiAction::AddPlugin {
-                            strip: i,
+                            strip: sel,
                             plugin_idx: *orig_i,
                         },
                     );
                 }
             }
         }
+    } else if rack_strip.plugins.is_empty() {
+        // Honest calm empty state with direct CTA
+        ctx.rrect(rx, ry, rw, list_h, 12.0, pal.recessed);
+        ctx.srrect_a(rx, ry, rw, list_h, 12.0, 1.0, pal.border_subtle);
+        let mid_y = ry + list_h * 0.5;
+        ctx.text_center(FontFace::Regular, 12.0, rx, mid_y - 28.0, rw, 20.0, t.no_plugins, pal.text_secondary);
+        let e_lbl = t.add_plugin;
+        let e_tw = ctx.measure(FontFace::SemiBold, 11.5, e_lbl);
+        let e_bw = 14.0 + 11.0 + 6.0 + e_tw + 16.0;
+        let e_bx = rx + (rw - e_bw) * 0.5;
+        let e_by = mid_y + 2.0;
+        let hov_e = ctx.hovered(e_bx, e_by, e_bw, 32.0);
+        ctx.rrect(e_bx, e_by, e_bw, 32.0, 16.0, if hov_e { pal.cta_hover } else { pal.cta_bg });
+        let s = ctx.scale;
+        draw_icon_plus(ctx.pixmap, (e_bx + 18.0) * s, (e_by + 16.0) * s, 11.0 * s, pal.cta_fg);
+        ctx.text(FontFace::SemiBold, 11.5, e_bx + 29.0, e_by, 32.0, e_lbl, pal.cta_fg, None);
+        ctx.push_hit(e_bx, e_by, e_bw, 32.0, UiAction::ToggleBrowser { strip: sel });
+    } else {
+        // Single-row sleek plugin chain cards (50px height, 8px gap)
+        let total = rack_strip.plugins.len();
+        let row_h = 50.0;
+        let row_gap = 8.0;
+        let max_scroll = ((total as f32 * (row_h + row_gap) - row_gap) - list_h).max(0.0);
+        state.strip_scroll[sel] = state.strip_scroll[sel].clamp(0.0, max_scroll);
+        let mut sy_slot = ry - state.strip_scroll[sel];
+
+        for (idx, slot) in rack_strip.plugins.iter().enumerate() {
+            if sy_slot + row_h >= ry && sy_slot <= ry + list_h {
+                let vis_top = sy_slot.max(ry);
+                let vis_bot = (sy_slot + row_h).min(ry + list_h);
+                if vis_bot - vis_top >= 26.0 {
+                    ctx.rrect(rx, sy_slot, rw, row_h, 10.0, pal.recessed);
+                    ctx.srrect_a(
+                        rx,
+                        sy_slot,
+                        rw,
+                        row_h,
+                        10.0,
+                        1.0,
+                        if slot.bypassed { pal.border_subtle } else { pal.border_strong },
+                    );
+
+                    // Bypass LED toggle (28x28 hit area)
+                    ctx.circle(
+                        rx + 20.0,
+                        sy_slot + row_h * 0.5,
+                        4.5,
+                        if slot.bypassed { pal.text_muted } else { pal.amber_dot },
+                    );
+                    ctx.push_hit(
+                        rx + 6.0,
+                        sy_slot + 11.0,
+                        28.0,
+                        28.0,
+                        UiAction::ToggleSlotBypass {
+                            strip: sel,
+                            slot_id: slot.id.clone(),
+                            next: !slot.bypassed,
+                        },
+                    );
+
+                    // Right-side controls (Delete, optional Up/Down, Open UI)
+                    let del_x = rx + rw - 38.0;
+                    let hov_del = ctx.hovered(del_x, sy_slot + 11.0, 28.0, 28.0);
+                    if hov_del {
+                        ctx.rrect_a(del_x, sy_slot + 11.0, 28.0, 28.0, 8.0, pal.clip_bg);
+                    }
+                    let s = ctx.scale;
+                    draw_icon_close(
+                        ctx.pixmap,
+                        (del_x + 14.0) * s,
+                        (sy_slot + 25.0) * s,
+                        11.5 * s,
+                        if hov_del { pal.clip_fg } else { pal.text_secondary },
+                    );
+                    ctx.push_hit(
+                        del_x,
+                        sy_slot + 11.0,
+                        28.0,
+                        28.0,
+                        UiAction::RemoveSlot {
+                            strip: sel,
+                            slot_id: slot.id.clone(),
+                        },
+                    );
+
+                    let mut ctrl_left = del_x;
+                    if total > 1 {
+                        let dn_x = del_x - 30.0;
+                        let up_x = dn_x - 28.0;
+                        let hov_dn = idx + 1 < total && ctx.hovered(dn_x, sy_slot + 11.0, 26.0, 28.0);
+                        let hov_up = idx > 0 && ctx.hovered(up_x, sy_slot + 11.0, 26.0, 28.0);
+                        if hov_dn {
+                            ctx.rrect(dn_x, sy_slot + 11.0, 26.0, 28.0, 7.0, pal.hover);
+                        }
+                        if hov_up {
+                            ctx.rrect(up_x, sy_slot + 11.0, 26.0, 28.0, 7.0, pal.hover);
+                        }
+                        draw_icon_chevron_up(
+                            ctx.pixmap,
+                            (up_x + 13.0) * s,
+                            (sy_slot + 25.0) * s,
+                            11.5 * s,
+                            if idx == 0 { pal.text_muted } else { pal.text_secondary },
+                        );
+                        draw_icon_chevron_down(
+                            ctx.pixmap,
+                            (dn_x + 13.0) * s,
+                            (sy_slot + 25.0) * s,
+                            11.5 * s,
+                            if idx + 1 == total { pal.text_muted } else { pal.text_secondary },
+                        );
+                        if idx > 0 {
+                            ctx.push_hit(
+                                up_x,
+                                sy_slot + 11.0,
+                                26.0,
+                                28.0,
+                                UiAction::MoveSlot {
+                                    strip: sel,
+                                    slot_id: slot.id.clone(),
+                                    delta: -1,
+                                },
+                            );
+                        }
+                        if idx + 1 < total {
+                            ctx.push_hit(
+                                dn_x,
+                                sy_slot + 11.0,
+                                26.0,
+                                28.0,
+                                UiAction::MoveSlot {
+                                    strip: sel,
+                                    slot_id: slot.id.clone(),
+                                    delta: 1,
+                                },
+                            );
+                        }
+                        ctrl_left = up_x;
+                    }
+
+                    // Open UI pill button
+                    let ui_tw = ctx.measure(FontFace::SemiBold, 10.5, t.open_ui);
+                    let ui_w = 10.0 + 12.0 + 6.0 + ui_tw + 12.0;
+                    let ui_x = ctrl_left - ui_w - 8.0;
+                    let hov_ui = ctx.hovered(ui_x, sy_slot + 11.0, ui_w, 28.0);
+                    ctx.rrect(ui_x, sy_slot + 11.0, ui_w, 28.0, 14.0, if hov_ui { pal.hover } else { pal.surface });
+                    ctx.srrect_a(
+                        ui_x,
+                        sy_slot + 11.0,
+                        ui_w,
+                        28.0,
+                        14.0,
+                        1.0,
+                        if hov_ui { pal.border_strong } else { pal.border_subtle },
+                    );
+                    draw_icon_sliders(
+                        ctx.pixmap,
+                        (ui_x + 15.0) * s,
+                        (sy_slot + 25.0) * s,
+                        11.5 * s,
+                        if hov_ui { pal.text_primary } else { pal.text_secondary },
+                    );
+                    ctx.text(
+                        FontFace::SemiBold,
+                        10.5,
+                        ui_x + 26.0,
+                        sy_slot + 11.0,
+                        28.0,
+                        t.open_ui,
+                        pal.text_primary,
+                        None,
+                    );
+                    ctx.push_hit(
+                        ui_x,
+                        sy_slot + 11.0,
+                        ui_w,
+                        28.0,
+                        UiAction::OpenSlotUi {
+                            strip: sel,
+                            slot_id: slot.id.clone(),
+                        },
+                    );
+
+                    // Format pill badge + Plugin name
+                    let is_v3 = slot.format == PluginFormat::Vst3;
+                    let fmt_txt = if is_v3 { "VST3" } else { "VST2" };
+                    let fmt_w = 38.0;
+                    let fmt_x = ui_x - fmt_w - 10.0;
+                    if is_v3 {
+                        ctx.rrect_a(fmt_x, sy_slot + 16.0, fmt_w, 18.0, 5.0, pal.sky_bg);
+                    } else {
+                        ctx.rrect(fmt_x, sy_slot + 16.0, fmt_w, 18.0, 5.0, pal.surface);
+                        ctx.srrect_a(fmt_x, sy_slot + 16.0, fmt_w, 18.0, 5.0, 1.0, pal.border_subtle);
+                    }
+                    ctx.text_center(
+                        FontFace::Mono,
+                        9.0,
+                        fmt_x,
+                        sy_slot + 16.0,
+                        fmt_w,
+                        18.0,
+                        fmt_txt,
+                        if is_v3 { pal.sky_fg } else { pal.text_muted },
+                    );
+
+                    ctx.text(
+                        FontFace::SemiBold,
+                        13.0,
+                        rx + 36.0,
+                        sy_slot,
+                        row_h,
+                        &slot.name,
+                        if slot.bypassed { pal.text_muted } else { pal.text_primary },
+                        Some((fmt_x - (rx + 46.0)).max(60.0)),
+                    );
+                }
+            }
+            sy_slot += row_h + row_gap;
+        }
     }
 
     // ------------------------------------------------------------------
-    // Floating Folders Drawer (CLS = 0)
+    // Floating Folders Drawer
     // ------------------------------------------------------------------
     if state.folders_open {
-        let dw = (lw - 28.0).min(440.0);
+        let dw = (lw - 32.0).min(450.0);
         let dirs = state.rack.custom_scan_dirs.clone();
-        let rows_h = if dirs.is_empty() { 34.0 } else { (dirs.len().min(5) as f32) * 28.0 };
-        let dh = 84.0 + rows_h;
-        let dx = 14.0;
-        let dy = footer_y - 8.0 - dh;
+        let rows_h = if dirs.is_empty() { 34.0 } else { (dirs.len().min(5) as f32) * 30.0 };
+        let dh = 88.0 + rows_h;
+        let dx = pad_x;
+        let dy = footer_y - 10.0 - dh;
 
-        ctx.rrect(dx, dy, dw, dh, 6.0, BG_SURFACE);
-        ctx.srrect(dx, dy, dw, dh, 6.0, 1.0, BORDER_STRONG);
-        ctx.text(FontFace::Bold, 11.0, dx + 10.0, dy + 8.0, 22.0, t.plugin_folders, TEXT_PRIMARY, None);
+        ctx.shadow(dx, dy, dw, dh, 12.0, pal.shadow_alpha);
+        ctx.rrect(dx, dy, dw, dh, 12.0, pal.elevated);
+        ctx.srrect_a(dx, dy, dw, dh, 12.0, 1.0, pal.border_strong);
+        ctx.specular(dx, dy, dw, 12.0, pal.specular_alpha);
+        ctx.text(FontFace::SemiBold, 12.0, dx + 14.0, dy + 8.0, 24.0, t.plugin_folders, pal.text_primary, None);
 
-        let cx = dx + dw - 30.0;
-        if ctx.hovered(cx, dy + 7.0, 22.0, 22.0) {
-            ctx.rrect(cx, dy + 7.0, 22.0, 22.0, 4.0, BG_HOVER);
+        let cx_btn = dx + dw - 34.0;
+        let s = ctx.scale;
+        if ctx.hovered(cx_btn, dy + 8.0, 24.0, 24.0) {
+            ctx.rrect(cx_btn, dy + 8.0, 24.0, 24.0, 7.0, pal.hover);
         }
-        ctx.text_center(FontFace::Regular, 14.0, cx, dy + 7.0, 22.0, 22.0, "\u{00d7}", TEXT_SECONDARY);
-        ctx.push_hit(cx, dy + 7.0, 22.0, 22.0, UiAction::CloseFoldersDrawer);
+        draw_icon_close(ctx.pixmap, (cx_btn + 12.0) * s, (dy + 20.0) * s, 11.0 * s, pal.text_secondary);
+        ctx.push_hit(cx_btn, dy + 8.0, 24.0, 24.0, UiAction::CloseFoldersDrawer);
 
-        let mut ry = dy + 34.0;
+        let mut dry = dy + 38.0;
         if dirs.is_empty() {
             ctx.text_center(
                 FontFace::Regular,
-                10.5,
-                dx + 10.0,
-                ry,
-                dw - 20.0,
+                11.0,
+                dx + 14.0,
+                dry,
+                dw - 28.0,
                 30.0,
                 t.default_paths_only,
-                TEXT_MUTED,
+                pal.text_muted,
             );
         } else {
             for dir in dirs.iter().take(5) {
-                ctx.rrect(dx + 10.0, ry, dw - 20.0, 24.0, 4.0, BG_RECESSED);
-                ctx.srrect(dx + 10.0, ry, dw - 20.0, 24.0, 4.0, 1.0, BORDER_SUBTLE);
+                ctx.rrect(dx + 14.0, dry, dw - 28.0, 25.0, 6.0, pal.recessed);
+                ctx.srrect_a(dx + 14.0, dry, dw - 28.0, 25.0, 6.0, 1.0, pal.border_subtle);
                 ctx.text(
                     FontFace::Mono,
                     10.0,
-                    dx + 16.0,
-                    ry,
-                    24.0,
+                    dx + 22.0,
+                    dry,
+                    25.0,
                     dir,
-                    TEXT_SECONDARY,
-                    Some(dw - 60.0),
+                    pal.text_secondary,
+                    Some(dw - 68.0),
                 );
-                let rx = dx + dw - 34.0;
-                if ctx.hovered(rx, ry + 1.0, 22.0, 22.0) {
-                    ctx.rrect(rx, ry + 1.0, 22.0, 22.0, 3.0, SIGNAL_CLIP_DIM);
+                let rem_x = dx + dw - 39.0;
+                let hov_r = ctx.hovered(rem_x, dry + 1.5, 22.0, 22.0);
+                if hov_r {
+                    ctx.rrect_a(rem_x, dry + 1.5, 22.0, 22.0, 5.0, pal.clip_bg);
                 }
-                ctx.text_center(FontFace::Regular, 12.0, rx, ry, 22.0, 24.0, "\u{00d7}", TEXT_SECONDARY);
-                ctx.push_hit(rx, ry, 22.0, 24.0, UiAction::RemoveFolder(dir.clone()));
-                ry += 28.0;
+                draw_icon_close(
+                    ctx.pixmap,
+                    (rem_x + 11.0) * s,
+                    (dry + 12.5) * s,
+                    9.5 * s,
+                    if hov_r { pal.clip_fg } else { pal.text_muted },
+                );
+                ctx.push_hit(rem_x, dry, 22.0, 25.0, UiAction::RemoveFolder(dir.clone()));
+                dry += 30.0;
             }
         }
 
-        let in_y = dy + dh - 36.0;
-        let add_w = 60.0;
-        let in_w = dw - 20.0 - add_w - 6.0;
-        ctx.rrect(dx + 10.0, in_y, in_w, 26.0, 4.0, BG_CANVAS);
-        ctx.srrect(
-            dx + 10.0,
+        let in_y = dy + dh - 40.0;
+        let add_w = 68.0;
+        let in_w = dw - 28.0 - add_w - 8.0;
+        ctx.rrect(dx + 14.0, in_y, in_w, 28.0, 8.0, pal.canvas);
+        ctx.srrect_a(
+            dx + 14.0,
             in_y,
             in_w,
-            26.0,
-            4.0,
+            28.0,
+            8.0,
             1.0,
             if state.text_focus == TextFocus::FolderPath {
-                ACCENT_AMBER
+                pal.border_strong
             } else {
-                BORDER_SUBTLE
+                pal.border_subtle
             },
         );
         let f_txt = if state.folder_input.is_empty() {
@@ -1429,113 +2030,103 @@ pub fn render_ui(
         ctx.text(
             FontFace::Mono,
             10.5,
-            dx + 18.0,
+            dx + 22.0,
             in_y,
-            26.0,
+            28.0,
             f_txt,
-            if state.folder_input.is_empty() { TEXT_MUTED } else { TEXT_PRIMARY },
+            if state.folder_input.is_empty() { pal.text_muted } else { pal.text_primary },
             Some(in_w - 16.0),
         );
-        ctx.push_hit(dx + 10.0, in_y, in_w, 26.0, UiAction::FocusFolderInput);
+        ctx.push_hit(dx + 14.0, in_y, in_w, 28.0, UiAction::FocusFolderInput);
 
-        let ax = dx + 10.0 + in_w + 6.0;
-        let hov_ad = ctx.hovered(ax, in_y, add_w, 26.0);
-        ctx.rrect(ax, in_y, add_w, 26.0, 4.0, if hov_ad { BG_HOVER } else { BG_RECESSED });
-        ctx.srrect(ax, in_y, add_w, 26.0, 4.0, 1.0, BORDER_STRONG);
-        ctx.text_center(FontFace::Bold, 10.5, ax, in_y, add_w, 26.0, t.add, TEXT_PRIMARY);
-        ctx.push_hit(ax, in_y, add_w, 26.0, UiAction::AddFolder);
+        let ax = dx + 14.0 + in_w + 8.0;
+        let hov_ad = ctx.hovered(ax, in_y, add_w, 28.0);
+        ctx.rrect(ax, in_y, add_w, 28.0, 14.0, if hov_ad { pal.cta_hover } else { pal.cta_bg });
+        ctx.text_center(FontFace::SemiBold, 11.0, ax, in_y, add_w, 28.0, t.add, pal.cta_fg);
+        ctx.push_hit(ax, in_y, add_w, 28.0, UiAction::AddFolder);
     }
 
     // ------------------------------------------------------------------
     // 4-Step Bilingual Guided Onboarding & Setup Modal
     // ------------------------------------------------------------------
     if state.modal_open {
-        // Backdrop dims everything beneath; unlock hits exclusively for modal.
-        ctx.rect_alpha(0.0, 0.0, lw, lh, Rgb(0x0A, 0x0B, 0x0D), 192);
+        ctx.rect_a(0.0, 0.0, lw, lh, pal.backdrop.0, pal.backdrop.1);
         ctx.modal_blocks = false;
 
-        let mw = (lw - 32.0).min(520.0);
-        let mh = (lh - 44.0).min(392.0);
+        let mw = (lw - 36.0).min(540.0);
+        let mh = (lh - 36.0).min(410.0);
         let mx = (lw - mw) * 0.5;
         let my = (lh - mh) * 0.5;
 
-        ctx.rrect(mx, my, mw, mh, 8.0, BG_SURFACE);
-        ctx.srrect(mx, my, mw, mh, 8.0, 1.0, BORDER_STRONG);
+        ctx.shadow(mx, my, mw, mh, 16.0, pal.shadow_alpha);
+        ctx.rrect(mx, my, mw, mh, 16.0, pal.elevated);
+        ctx.srrect_a(mx, my, mw, mh, 16.0, 1.0, pal.border_strong);
+        ctx.specular(mx, my, mw, 16.0, pal.specular_alpha);
 
         // Modal Header
-        ctx.rect(mx, my + 42.0, mw, 1.0, BORDER_SUBTLE);
-        ctx.text(FontFace::Bold, 13.0, mx + 16.0, my, 42.0, t.guide_title, TEXT_PRIMARY, None);
-
+        ctx.rect_a(mx, my + 48.0, mw, 1.0, pal.divider.0, pal.divider.1);
+        ctx.text_tracked(FontFace::Bold, 14.0, mx + 20.0, my, 48.0, t.guide_title, pal.text_primary, -0.2, None);
+        let title_w = ctx.measure_tracked(FontFace::Bold, 14.0, t.guide_title, -0.2);
         let step_tag = format!("{} {}/4", t.step_of, state.wizard_step);
-        let title_w = ctx.measure(FontFace::Bold, 13.0, t.guide_title);
-        ctx.text(FontFace::Mono, 10.0, mx + 16.0 + title_w + 10.0, my, 42.0, &step_tag, TEXT_MUTED, None);
+        ctx.text(FontFace::Mono, 10.0, mx + 20.0 + title_w + 10.0, my, 48.0, &step_tag, pal.text_muted, None);
 
-        // Quick language switch pills in modal header (ID | EN)
-        let close_x = mx + mw - 36.0;
-        let pill_y = my + 10.0;
-        let en_x = close_x - 38.0;
-        let id_x = en_x - 34.0;
-        for (px, lbl, lang_val) in [(id_x, "ID", Lang::Id), (en_x, "EN", Lang::En)] {
-            let active = state.lang == lang_val;
-            ctx.rrect(px, pill_y, 30.0, 22.0, 3.0, if active { ACCENT_AMBER_DIM } else { BG_RECESSED });
-            ctx.srrect(
-                px,
-                pill_y,
-                30.0,
-                22.0,
-                3.0,
-                1.0,
-                if active { ACCENT_AMBER } else { BORDER_SUBTLE },
-            );
+        let close_x = mx + mw - 42.0;
+        let s = ctx.scale;
+        if ctx.hovered(close_x, my + 11.0, 26.0, 26.0) {
+            ctx.rrect(close_x, my + 11.0, 26.0, 26.0, 8.0, pal.hover);
+        }
+        draw_icon_close(ctx.pixmap, (close_x + 13.0) * s, (my + 24.0) * s, 11.5 * s, pal.text_secondary);
+        ctx.push_hit(close_x, my + 11.0, 26.0, 26.0, UiAction::CloseModal);
+
+        let lp_x = close_x - 66.0;
+        let lp_y = my + 12.0;
+        ctx.rrect(lp_x, lp_y, 56.0, 24.0, 12.0, pal.recessed);
+        ctx.srrect_a(lp_x, lp_y, 56.0, 24.0, 12.0, 1.0, pal.border_subtle);
+        for (li, (lbl, lv)) in [("ID", Lang::Id), ("EN", Lang::En)].iter().enumerate() {
+            let px = lp_x + 2.0 + li as f32 * 26.0;
+            let active = state.lang == *lv;
+            if active {
+                ctx.rrect(px, lp_y + 2.0, 26.0, 20.0, 10.0, pal.pill_active);
+            }
             ctx.text_center(
                 FontFace::Mono,
-                10.0,
+                9.5,
                 px,
-                pill_y,
-                30.0,
-                22.0,
+                lp_y + 2.0,
+                26.0,
+                20.0,
                 lbl,
-                if active { ACCENT_AMBER_TEXT_SOFT } else { TEXT_SECONDARY },
+                if active { pal.text_primary } else { pal.text_muted },
             );
-            ctx.push_hit(px, pill_y, 30.0, 22.0, UiAction::SetLang(lang_val));
+            ctx.push_hit(px, lp_y, 26.0, 24.0, UiAction::SetLang(*lv));
         }
 
-        if ctx.hovered(close_x, my + 8.0, 26.0, 26.0) {
-            ctx.rrect(close_x, my + 8.0, 26.0, 26.0, 4.0, BG_HOVER);
-        }
-        ctx.text_center(FontFace::Regular, 15.0, close_x, my + 8.0, 26.0, 26.0, "\u{00d7}", TEXT_SECONDARY);
-        ctx.push_hit(close_x, my + 8.0, 26.0, 26.0, UiAction::CloseModal);
-
-        // Progress dots bar
+        // Progress bar (4 pill segments)
         for p in 1..=4u8 {
-            let seg_w = (mw - 32.0 - 18.0) / 4.0;
-            let px = mx + 16.0 + (seg_w + 6.0) * (p - 1) as f32;
-            ctx.rrect(
-                px,
-                my + 52.0,
-                seg_w,
-                3.0,
-                1.5,
-                if p <= state.wizard_step { ACCENT_AMBER } else { BORDER_SUBTLE },
-            );
+            let seg_w = (mw - 40.0 - 18.0) / 4.0;
+            let px = mx + 20.0 + (seg_w + 6.0) * (p - 1) as f32;
+            if p <= state.wizard_step {
+                ctx.rrect(px, my + 58.0, seg_w, 3.0, 1.5, pal.cta_bg);
+            } else {
+                ctx.rrect_a(px, my + 58.0, seg_w, 3.0, 1.5, pal.border_subtle);
+            }
         }
 
-        let bx = mx + 16.0;
-        let bw = mw - 32.0;
-        let mut by = my + 68.0;
+        let bx = mx + 20.0;
+        let bw = mw - 40.0;
+        let mut by = my + 74.0;
 
         match state.wizard_step {
             1 => {
-                // Step 1: Language Picker
-                ctx.text(FontFace::Bold, 15.0, bx, by, 24.0, t.s1_heading, TEXT_PRIMARY, Some(bw));
-                by += 26.0;
-                ctx.text(FontFace::Regular, 11.0, bx, by, 18.0, t.s1_body, TEXT_SECONDARY, Some(bw));
-                by += 44.0;
+                ctx.text_tracked(FontFace::Bold, 17.0, bx, by, 24.0, t.s1_heading, pal.text_primary, -0.3, Some(bw));
+                by += 28.0;
+                ctx.text(FontFace::Regular, 11.5, bx, by, 18.0, t.s1_body, pal.text_secondary, Some(bw));
+                by += 46.0;
 
                 let card_w = (bw - 12.0) * 0.5;
-                let card_h = 96.0;
+                let card_h = 104.0;
                 for (ci, (title, sub, lang_val)) in [
-                    ("Bahasa Indonesia", "Panduan santai & mudah dimengerti", Lang::Id),
+                    ("Bahasa Indonesia", "Panduan santai & mudah diikuti", Lang::Id),
                     ("English", "Plain, step-by-step setup guide", Lang::En),
                 ]
                 .iter()
@@ -1544,173 +2135,180 @@ pub fn render_ui(
                     let cx = bx + (card_w + 12.0) * ci as f32;
                     let active = state.lang == *lang_val;
                     let hov = ctx.hovered(cx, by, card_w, card_h);
-                    ctx.rrect(cx, by, card_w, card_h, 6.0, if active { ACCENT_AMBER_DIM } else { BG_RECESSED });
-                    ctx.srrect(
+                    ctx.rrect(
                         cx,
                         by,
                         card_w,
                         card_h,
-                        6.0,
-                        if active { 2.0 } else { 1.0 },
+                        12.0,
+                        if active { pal.pill_active } else if hov { pal.hover } else { pal.recessed },
+                    );
+                    ctx.srrect_a(
+                        cx,
+                        by,
+                        card_w,
+                        card_h,
+                        12.0,
+                        if active { 1.5 } else { 1.0 },
                         if active {
-                            ACCENT_AMBER
+                            (pal.cta_bg, 220)
                         } else if hov {
-                            BORDER_STRONG
+                            pal.border_strong
                         } else {
-                            BORDER_SUBTLE
+                            pal.border_subtle
                         },
                     );
-                    ctx.text(FontFace::Bold, 13.5, cx + 16.0, by + 22.0, 24.0, title, TEXT_PRIMARY, Some(card_w - 32.0));
-                    ctx.text(FontFace::Regular, 10.5, cx + 16.0, by + 50.0, 22.0, sub, TEXT_SECONDARY, Some(card_w - 32.0));
+                    ctx.text(FontFace::SemiBold, 14.0, cx + 18.0, by + 26.0, 22.0, title, pal.text_primary, Some(card_w - 36.0));
+                    ctx.text(FontFace::Regular, 11.0, cx + 18.0, by + 54.0, 20.0, sub, pal.text_secondary, Some(card_w - 36.0));
                     ctx.push_hit(cx, by, card_w, card_h, UiAction::SetLang(*lang_val));
                 }
             }
             2 => {
-                // Step 2: Check Audio Engine
-                ctx.text(FontFace::Bold, 15.0, bx, by, 24.0, t.s2_heading, TEXT_PRIMARY, Some(bw));
-                by += 26.0;
+                ctx.text_tracked(FontFace::Bold, 17.0, bx, by, 24.0, t.s2_heading, pal.text_primary, -0.3, Some(bw));
+                by += 28.0;
                 #[cfg(windows)]
                 let desc = t.s2_body_win;
                 #[cfg(not(windows))]
                 let desc = t.s2_body_linux;
-                ctx.text(FontFace::Regular, 11.0, bx, by, 18.0, desc, TEXT_SECONDARY, Some(bw));
+                ctx.text(FontFace::Regular, 11.5, bx, by, 18.0, desc, pal.text_secondary, Some(bw));
                 by += 36.0;
 
-                // Row 1: Voicemeeter / PipeWire status
-                let (vm_detail, vm_badge, vm_col) = if !state.integration.vm_installed || !state.integration.driver_registered {
-                    (t.s2_vm_missing, "MISSING", SIGNAL_CLIP_TEXT)
-                } else if !state.integration.vm_running {
-                    (t.s2_vm_stopped, "STOPPED", ACCENT_AMBER_TEXT_SOFT)
-                } else if !state.integration.insert_supported {
-                    (t.s2_vm_standard, "STANDARD", SIGNAL_CLIP_TEXT)
-                } else {
-                    (t.s2_vm_ready, "READY", SIGNAL_OK_TEXT)
-                };
+                let (vm_detail, vm_badge, vm_bg, vm_fg) =
+                    if !state.integration.vm_installed || !state.integration.driver_registered {
+                        (t.s2_vm_missing, "MISSING", pal.clip_bg, pal.clip_fg)
+                    } else if !state.integration.vm_running {
+                        (t.s2_vm_stopped, "STOPPED", pal.amber_bg, pal.amber_fg)
+                    } else if !state.integration.insert_supported {
+                        (t.s2_vm_standard, "STANDARD", pal.clip_bg, pal.clip_fg)
+                    } else {
+                        (t.s2_vm_ready, "READY", pal.ok_bg, pal.ok_fg)
+                    };
                 let vm_title = if state.integration.vm_type.is_empty() {
                     "Voicemeeter / Audio".to_string()
                 } else {
                     format!("Audio ({})", state.integration.vm_type)
                 };
-                draw_modal_row(&mut ctx, bx, by, bw, 56.0, &vm_title, vm_detail, vm_badge, vm_col);
-                by += 66.0;
-
-                // Row 2: Insert ASIO / Conflict
-                let (a_detail, a_badge, a_col) = if state.integration.asio_connected {
-                    (t.s2_asio_ok.to_string(), "OK", SIGNAL_OK_TEXT)
-                } else if let Some(ref host) = state.integration.conflicting_host {
-                    (format!("{}{}{}", t.s2_conflict_prefix, host, t.s2_conflict_suffix), "BUSY", SIGNAL_CLIP_TEXT)
-                } else {
-                    (t.s2_asio_wait.to_string(), "WAIT", ACCENT_AMBER_TEXT_SOFT)
-                };
-                draw_modal_row(&mut ctx, bx, by, bw, 56.0, "Audio Link", &a_detail, a_badge, a_col);
+                draw_modal_row(&mut ctx, pal, bx, by, bw, 58.0, &vm_title, vm_detail, vm_badge, vm_bg, vm_fg);
                 by += 68.0;
 
-                // Action buttons row
-                let b1w = ctx.measure(FontFace::Bold, 11.0, t.s2_open_vm) + 22.0;
-                let b2w = ctx.measure(FontFace::Bold, 11.0, t.s2_recheck) + 22.0;
-                ctx.rrect(bx, by, b1w, 28.0, 4.0, if ctx.hovered(bx, by, b1w, 28.0) { BG_HOVER } else { BG_RECESSED });
-                ctx.srrect(bx, by, b1w, 28.0, 4.0, 1.0, BORDER_STRONG);
-                ctx.text_center(FontFace::Bold, 11.0, bx, by, b1w, 28.0, t.s2_open_vm, TEXT_PRIMARY);
-                ctx.push_hit(bx, by, b1w, 28.0, UiAction::WizardLaunchVm);
+                let (a_detail, a_badge, a_bg, a_fg) = if state.integration.asio_connected {
+                    (t.s2_asio_ok.to_string(), "OK", pal.ok_bg, pal.ok_fg)
+                } else if let Some(ref host) = state.integration.conflicting_host {
+                    (format!("{}{}{}", t.s2_conflict_prefix, host, t.s2_conflict_suffix), "BUSY", pal.clip_bg, pal.clip_fg)
+                } else {
+                    (t.s2_asio_wait.to_string(), "WAIT", pal.amber_bg, pal.amber_fg)
+                };
+                draw_modal_row(&mut ctx, pal, bx, by, bw, 58.0, "Audio Link", &a_detail, a_badge, a_bg, a_fg);
+                by += 70.0;
 
-                let rx = bx + b1w + 8.0;
-                ctx.rrect(rx, by, b2w, 28.0, 4.0, if ctx.hovered(rx, by, b2w, 28.0) { BG_HOVER } else { BG_RECESSED });
-                ctx.srrect(rx, by, b2w, 28.0, 4.0, 1.0, BORDER_SUBTLE);
-                ctx.text_center(FontFace::Bold, 11.0, rx, by, b2w, 28.0, t.s2_recheck, TEXT_PRIMARY);
-                ctx.push_hit(rx, by, b2w, 28.0, UiAction::WizardRecheck);
+                let b1w = ctx.measure(FontFace::SemiBold, 11.0, t.s2_open_vm) + 26.0;
+                let b2w = ctx.measure(FontFace::SemiBold, 11.0, t.s2_recheck) + 26.0;
+                ctx.rrect(bx, by, b1w, 30.0, 15.0, if ctx.hovered(bx, by, b1w, 30.0) { pal.hover } else { pal.recessed });
+                ctx.srrect_a(bx, by, b1w, 30.0, 15.0, 1.0, pal.border_strong);
+                ctx.text_center(FontFace::SemiBold, 11.0, bx, by, b1w, 30.0, t.s2_open_vm, pal.text_primary);
+                ctx.push_hit(bx, by, b1w, 30.0, UiAction::WizardLaunchVm);
+
+                let rx_btn = bx + b1w + 8.0;
+                ctx.rrect(rx_btn, by, b2w, 30.0, 15.0, if ctx.hovered(rx_btn, by, b2w, 30.0) { pal.hover } else { pal.recessed });
+                ctx.srrect_a(rx_btn, by, b2w, 30.0, 15.0, 1.0, pal.border_subtle);
+                ctx.text_center(FontFace::SemiBold, 11.0, rx_btn, by, b2w, 30.0, t.s2_recheck, pal.text_primary);
+                ctx.push_hit(rx_btn, by, b2w, 30.0, UiAction::WizardRecheck);
             }
             3 => {
-                // Step 3: Select active strips + 1-click Auto-Connect
-                ctx.text(FontFace::Bold, 15.0, bx, by, 24.0, t.s3_heading, TEXT_PRIMARY, Some(bw));
-                by += 26.0;
-                ctx.text(FontFace::Regular, 11.0, bx, by, 18.0, t.s3_body, TEXT_SECONDARY, Some(bw));
+                ctx.text_tracked(FontFace::Bold, 17.0, bx, by, 24.0, t.s3_heading, pal.text_primary, -0.3, Some(bw));
+                by += 28.0;
+                ctx.text(FontFace::Regular, 11.5, bx, by, 18.0, t.s3_body, pal.text_secondary, Some(bw));
                 by += 32.0;
 
                 for i in 0..3 {
-                    let s = &state.vm.strips[i];
+                    let st = &state.vm.strips[i];
                     let checked = state.wizard_strip_checks[i];
                     let hov = ctx.hovered(bx, by, bw, 46.0);
-                    ctx.rrect(bx, by, bw, 46.0, 4.0, BG_RECESSED);
-                    ctx.srrect(
+                    ctx.rrect(bx, by, bw, 46.0, 10.0, if hov { pal.hover } else { pal.recessed });
+                    ctx.srrect_a(
                         bx,
                         by,
                         bw,
                         46.0,
-                        4.0,
+                        10.0,
                         1.0,
                         if checked {
-                            ACCENT_AMBER
+                            (pal.cta_bg, 200)
                         } else if hov {
-                            BORDER_STRONG
+                            pal.border_strong
                         } else {
-                            BORDER_SUBTLE
+                            pal.border_subtle
                         },
                     );
-
-                    // Checkbox
-                    ctx.rrect(bx + 12.0, by + 15.0, 16.0, 16.0, 3.0, if checked { ACCENT_AMBER } else { BG_CANVAS });
-                    ctx.srrect(bx + 12.0, by + 15.0, 16.0, 16.0, 3.0, 1.0, if checked { ACCENT_AMBER_BORDER } else { BORDER_STRONG });
+                    ctx.rrect(bx + 12.0, by + 14.0, 18.0, 18.0, 5.0, if checked { pal.cta_bg } else { pal.canvas });
+                    ctx.srrect_a(
+                        bx + 12.0,
+                        by + 14.0,
+                        18.0,
+                        18.0,
+                        5.0,
+                        1.0,
+                        if checked { (pal.cta_bg, 255) } else { pal.border_strong },
+                    );
                     if checked {
-                        ctx.line(bx + 15.0, by + 23.0, bx + 18.5, by + 26.5, 2.0, BG_CANVAS);
-                        ctx.line(bx + 18.5, by + 26.5, bx + 25.0, by + 19.0, 2.0, BG_CANVAS);
+                        draw_icon_check(ctx.pixmap, (bx + 21.0) * s, (by + 23.0) * s, 12.0 * s, pal.cta_fg);
                     }
-
-                    ctx.text(FontFace::Mono, 10.0, bx + 38.0, by, 46.0, STRIP_CHANNELS[i], TEXT_SECONDARY, None);
-                    let lbl = strip_display_label(i, &s.label);
-                    let dev = if s.device_name.is_empty() {
-                        t.s3_no_device
-                    } else {
-                        &s.device_name
-                    };
-                    ctx.text(FontFace::Bold, 11.5, bx + 74.0, by + 6.0, 18.0, &lbl, TEXT_PRIMARY, Some(bw - 140.0));
-                    ctx.text(FontFace::Mono, 10.0, bx + 74.0, by + 24.0, 16.0, dev, TEXT_MUTED, Some(bw - 140.0));
-
-                    ctx.text(
+                    ctx.text(FontFace::Mono, 10.0, bx + 40.0, by, 46.0, STRIP_CHANNELS[i], pal.text_muted, None);
+                    let lbl = strip_display_label(i, &st.label);
+                    let dev = if st.device_name.is_empty() { t.s3_no_device } else { &st.device_name };
+                    ctx.text(FontFace::SemiBold, 12.0, bx + 76.0, by + 6.0, 18.0, &lbl, pal.text_primary, Some(bw - 150.0));
+                    ctx.text(FontFace::Mono, 9.5, bx + 76.0, by + 24.0, 16.0, dev, pal.text_muted, Some(bw - 150.0));
+                    let st_lbl = if st.insert_on { t.s4_on } else { t.s4_off };
+                    let sbw = ctx.measure(FontFace::Mono, 9.0, st_lbl) + 14.0;
+                    ctx.rrect_a(
+                        bx + bw - sbw - 12.0,
+                        by + 13.0,
+                        sbw,
+                        20.0,
+                        6.0,
+                        if st.insert_on { pal.ok_bg } else { pal.amber_bg },
+                    );
+                    ctx.text_center(
                         FontFace::Mono,
-                        10.0,
-                        bx + bw - 40.0,
-                        by,
-                        46.0,
-                        if s.insert_on { t.s4_on } else { t.s4_off },
-                        if s.insert_on { SIGNAL_OK_TEXT } else { ACCENT_AMBER_TEXT_SOFT },
-                        None,
+                        9.0,
+                        bx + bw - sbw - 12.0,
+                        by + 13.0,
+                        sbw,
+                        20.0,
+                        st_lbl,
+                        if st.insert_on { pal.ok_fg } else { pal.amber_fg },
                     );
                     ctx.push_hit(bx, by, bw, 46.0, UiAction::WizardToggleStrip(i));
                     by += 52.0;
                 }
 
-                // Safety note
-                ctx.text(FontFace::Regular, 10.0, bx, by + 2.0, 16.0, t.s3_safety, TEXT_SECONDARY, Some(bw));
+                ctx.text(FontFace::Regular, 10.0, bx, by + 2.0, 16.0, t.s3_safety, pal.text_secondary, Some(bw));
                 by += 26.0;
 
-                // Primary Auto-Connect button
                 let c_lbl = if state.wizard_connecting { t.s3_connecting } else { t.s3_connect_btn };
-                let cw = (ctx.measure(FontFace::Bold, 11.0, c_lbl) + 28.0).max(165.0);
+                let cw = (ctx.measure(FontFace::SemiBold, 11.0, c_lbl) + 30.0).max(170.0);
                 let dis = state.wizard_connecting || !state.integration.insert_supported;
-                ctx.rrect(bx, by, cw, 30.0, 4.0, if dis { ACCENT_AMBER_DIM } else { ACCENT_AMBER });
-                ctx.srrect(bx, by, cw, 30.0, 4.0, 1.0, if dis { BORDER_SUBTLE } else { ACCENT_AMBER_BORDER });
-                ctx.text_center(FontFace::Bold, 11.0, bx, by, cw, 30.0, c_lbl, if dis { TEXT_MUTED } else { BG_CANVAS });
+                ctx.rrect(bx, by, cw, 32.0, 16.0, if dis { pal.recessed } else { pal.cta_bg });
+                ctx.text_center(FontFace::SemiBold, 11.0, bx, by, cw, 32.0, c_lbl, if dis { pal.text_muted } else { pal.cta_fg });
                 if !dis {
-                    ctx.push_hit(bx, by, cw, 30.0, UiAction::WizardAutoConnect);
+                    ctx.push_hit(bx, by, cw, 32.0, UiAction::WizardAutoConnect);
                 }
 
                 if let Some((ref msg, kind)) = state.wizard_result {
                     let col = match kind {
-                        ToastKind::Ok => SIGNAL_OK_TEXT,
-                        ToastKind::Err => SIGNAL_CLIP_TEXT,
-                        ToastKind::Info => TEXT_SECONDARY,
+                        ToastKind::Ok => pal.ok_fg,
+                        ToastKind::Err => pal.clip_fg,
+                        ToastKind::Info => pal.text_secondary,
                     };
-                    ctx.text(FontFace::Mono, 10.0, bx + cw + 12.0, by, 30.0, msg, col, Some((bw - cw - 14.0).max(60.0)));
+                    ctx.text(FontFace::Mono, 10.0, bx + cw + 12.0, by, 32.0, msg, col, Some((bw - cw - 14.0).max(60.0)));
                 }
             }
             _ => {
-                // Step 4: Plugins & Startup
-                ctx.text(FontFace::Bold, 15.0, bx, by, 24.0, t.s4_heading, TEXT_PRIMARY, Some(bw));
-                by += 26.0;
-                ctx.text(FontFace::Regular, 11.0, bx, by, 18.0, t.s4_body, TEXT_SECONDARY, Some(bw));
+                ctx.text_tracked(FontFace::Bold, 17.0, bx, by, 24.0, t.s4_heading, pal.text_primary, -0.3, Some(bw));
+                by += 28.0;
+                ctx.text(FontFace::Regular, 11.5, bx, by, 18.0, t.s4_body, pal.text_secondary, Some(bw));
                 by += 36.0;
 
-                // VST3 folder card
                 let amp_msg = if state.integration.vst3_dir.is_empty() {
                     if state.integration.has_thaaan_amp { t.s4_amp_found.to_string() } else { t.s4_amp_missing.to_string() }
                 } else if state.integration.has_thaaan_amp {
@@ -1720,6 +2318,7 @@ pub fn render_ui(
                 };
                 draw_modal_row(
                     &mut ctx,
+                    pal,
                     bx,
                     by,
                     bw,
@@ -1727,105 +2326,118 @@ pub fn render_ui(
                     t.s4_vst_folder,
                     &amp_msg,
                     if state.integration.has_thaaan_amp { "OK" } else { "VST3" },
-                    if state.integration.has_thaaan_amp { SIGNAL_OK_TEXT } else { ACCENT_AMBER_TEXT_SOFT },
+                    if state.integration.has_thaaan_amp { pal.ok_bg } else { pal.amber_bg },
+                    if state.integration.has_thaaan_amp { pal.ok_fg } else { pal.amber_fg },
                 );
                 by += 68.0;
 
-                let obw = ctx.measure(FontFace::Bold, 11.0, t.s4_open_folder) + 22.0;
-                let rbw = ctx.measure(FontFace::Bold, 11.0, t.s4_rescan) + 22.0;
-                ctx.rrect(bx, by, obw, 28.0, 4.0, if ctx.hovered(bx, by, obw, 28.0) { BG_HOVER } else { BG_RECESSED });
-                ctx.srrect(bx, by, obw, 28.0, 4.0, 1.0, BORDER_STRONG);
-                ctx.text_center(FontFace::Bold, 11.0, bx, by, obw, 28.0, t.s4_open_folder, TEXT_PRIMARY);
-                ctx.push_hit(bx, by, obw, 28.0, UiAction::WizardOpenVst3Folder);
+                let obw = ctx.measure(FontFace::SemiBold, 11.0, t.s4_open_folder) + 26.0;
+                let rbw = ctx.measure(FontFace::SemiBold, 11.0, t.s4_rescan) + 26.0;
+                ctx.rrect(bx, by, obw, 30.0, 15.0, if ctx.hovered(bx, by, obw, 30.0) { pal.hover } else { pal.recessed });
+                ctx.srrect_a(bx, by, obw, 30.0, 15.0, 1.0, pal.border_strong);
+                ctx.text_center(FontFace::SemiBold, 11.0, bx, by, obw, 30.0, t.s4_open_folder, pal.text_primary);
+                ctx.push_hit(bx, by, obw, 30.0, UiAction::WizardOpenVst3Folder);
 
-                let rx = bx + obw + 8.0;
-                ctx.rrect(rx, by, rbw, 28.0, 4.0, if ctx.hovered(rx, by, rbw, 28.0) { BG_HOVER } else { BG_RECESSED });
-                ctx.srrect(rx, by, rbw, 28.0, 4.0, 1.0, BORDER_SUBTLE);
-                ctx.text_center(FontFace::Bold, 11.0, rx, by, rbw, 28.0, t.s4_rescan, TEXT_PRIMARY);
-                ctx.push_hit(rx, by, rbw, 28.0, UiAction::ScanPlugins);
+                let rx_btn = bx + obw + 8.0;
+                ctx.rrect(rx_btn, by, rbw, 30.0, 15.0, if ctx.hovered(rx_btn, by, rbw, 30.0) { pal.hover } else { pal.recessed });
+                ctx.srrect_a(rx_btn, by, rbw, 30.0, 15.0, 1.0, pal.border_subtle);
+                ctx.text_center(FontFace::SemiBold, 11.0, rx_btn, by, rbw, 30.0, t.s4_rescan, pal.text_primary);
+                ctx.push_hit(rx_btn, by, rbw, 30.0, UiAction::ScanPlugins);
                 by += 44.0;
 
-                // Startup toggle card
-                let hov_su = ctx.hovered(bx, by, bw, 56.0);
-                ctx.rrect(bx, by, bw, 56.0, 4.0, BG_RECESSED);
-                ctx.srrect(
+                let hov_su = ctx.hovered(bx, by, bw, 58.0);
+                ctx.rrect(bx, by, bw, 58.0, 10.0, if hov_su { pal.hover } else { pal.recessed });
+                ctx.srrect_a(
                     bx,
                     by,
                     bw,
-                    56.0,
-                    4.0,
+                    58.0,
+                    10.0,
                     1.0,
                     if state.autostart_enabled {
-                        SIGNAL_OK
+                        (pal.ok_dot, 160)
                     } else if hov_su {
-                        BORDER_STRONG
+                        pal.border_strong
                     } else {
-                        BORDER_SUBTLE
+                        pal.border_subtle
                     },
                 );
-                ctx.text(FontFace::Bold, 11.5, bx + 12.0, by + 10.0, 18.0, t.s4_startup_label, TEXT_PRIMARY, Some(bw - 84.0));
-                ctx.text(FontFace::Regular, 10.0, bx + 12.0, by + 30.0, 16.0, t.s4_startup_desc, TEXT_SECONDARY, Some(bw - 84.0));
+                ctx.text(FontFace::SemiBold, 12.0, bx + 14.0, by + 10.0, 18.0, t.s4_startup_label, pal.text_primary, Some(bw - 88.0));
+                ctx.text(FontFace::Regular, 10.5, bx + 14.0, by + 30.0, 16.0, t.s4_startup_desc, pal.text_secondary, Some(bw - 88.0));
                 let st_pill = if state.autostart_enabled { t.s4_on } else { t.s4_off };
-                ctx.text(
-                    FontFace::Mono,
-                    10.5,
-                    bx + bw - 54.0,
-                    by,
-                    56.0,
-                    st_pill,
-                    if state.autostart_enabled { SIGNAL_OK_TEXT } else { TEXT_MUTED },
-                    None,
+                let spw = ctx.measure(FontFace::Mono, 9.5, st_pill) + 14.0;
+                ctx.rrect_a(
+                    bx + bw - spw - 14.0,
+                    by + 19.0,
+                    spw,
+                    20.0,
+                    6.0,
+                    if state.autostart_enabled { pal.ok_bg } else { (pal.surface, 255) },
                 );
-                ctx.push_hit(bx, by, bw, 56.0, UiAction::ToggleAutostart);
+                ctx.text_center(
+                    FontFace::Mono,
+                    9.5,
+                    bx + bw - spw - 14.0,
+                    by + 19.0,
+                    spw,
+                    20.0,
+                    st_pill,
+                    if state.autostart_enabled { pal.ok_fg } else { pal.text_muted },
+                );
+                ctx.push_hit(bx, by, bw, 58.0, UiAction::ToggleAutostart);
             }
         }
 
         // Modal Footer
-        let mfy = my + mh - 46.0;
-        ctx.rect(mx, mfy, mw, 1.0, BORDER_SUBTLE);
+        let mfy = my + mh - 52.0;
+        ctx.rect_a(mx, mfy, mw, 1.0, pal.divider.0, pal.divider.1);
 
         if state.wizard_step > 1 {
-            let bw_back = (ctx.measure(FontFace::Bold, 11.0, t.back) + 24.0).max(74.0);
-            let hov = ctx.hovered(mx + 16.0, mfy + 9.0, bw_back, 28.0);
-            ctx.rrect(mx + 16.0, mfy + 9.0, bw_back, 28.0, 4.0, if hov { BG_HOVER } else { BG_RECESSED });
-            ctx.srrect(mx + 16.0, mfy + 9.0, bw_back, 28.0, 4.0, 1.0, BORDER_SUBTLE);
-            ctx.text_center(FontFace::Bold, 11.0, mx + 16.0, mfy + 9.0, bw_back, 28.0, t.back, TEXT_PRIMARY);
-            ctx.push_hit(mx + 16.0, mfy + 9.0, bw_back, 28.0, UiAction::WizardStep(state.wizard_step - 1));
+            let bw_back = (ctx.measure(FontFace::SemiBold, 11.0, t.back) + 28.0).max(78.0);
+            let hov = ctx.hovered(mx + 20.0, mfy + 10.0, bw_back, 32.0);
+            ctx.rrect(mx + 20.0, mfy + 10.0, bw_back, 32.0, 16.0, if hov { pal.hover } else { pal.recessed });
+            ctx.srrect_a(mx + 20.0, mfy + 10.0, bw_back, 32.0, 16.0, 1.0, pal.border_subtle);
+            ctx.text_center(FontFace::SemiBold, 11.0, mx + 20.0, mfy + 10.0, bw_back, 32.0, t.back, pal.text_primary);
+            ctx.push_hit(mx + 20.0, mfy + 10.0, bw_back, 32.0, UiAction::WizardStep(state.wizard_step - 1));
         }
 
         if state.wizard_step < 4 {
-            let nw = (ctx.measure(FontFace::Bold, 11.0, t.next) + 28.0).max(88.0);
-            let nx = mx + mw - 16.0 - nw;
-            ctx.rrect(nx, mfy + 9.0, nw, 28.0, 4.0, ACCENT_AMBER);
-            ctx.srrect(nx, mfy + 9.0, nw, 28.0, 4.0, 1.0, ACCENT_AMBER_BORDER);
-            ctx.text_center(FontFace::Bold, 11.0, nx, mfy + 9.0, nw, 28.0, t.next, BG_CANVAS);
-            ctx.push_hit(nx, mfy + 9.0, nw, 28.0, UiAction::WizardStep(state.wizard_step + 1));
+            let nw = (ctx.measure(FontFace::SemiBold, 11.0, t.next) + 32.0).max(92.0);
+            let nx = mx + mw - 20.0 - nw;
+            let hov = ctx.hovered(nx, mfy + 10.0, nw, 32.0);
+            ctx.rrect(nx, mfy + 10.0, nw, 32.0, 16.0, if hov { pal.cta_hover } else { pal.cta_bg });
+            ctx.text_center(FontFace::SemiBold, 11.0, nx, mfy + 10.0, nw, 32.0, t.next, pal.cta_fg);
+            ctx.push_hit(nx, mfy + 10.0, nw, 32.0, UiAction::WizardStep(state.wizard_step + 1));
         } else {
-            let fw_btn = (ctx.measure(FontFace::Bold, 11.0, t.finish_btn) + 28.0).max(142.0);
-            let fx = mx + mw - 16.0 - fw_btn;
-            ctx.rrect(fx, mfy + 9.0, fw_btn, 28.0, 4.0, ACCENT_AMBER);
-            ctx.srrect(fx, mfy + 9.0, fw_btn, 28.0, 4.0, 1.0, ACCENT_AMBER_BORDER);
-            ctx.text_center(FontFace::Bold, 11.0, fx, mfy + 9.0, fw_btn, 28.0, t.finish_btn, BG_CANVAS);
-            ctx.push_hit(fx, mfy + 9.0, fw_btn, 28.0, UiAction::WizardFinish);
+            let fw_btn = (ctx.measure(FontFace::SemiBold, 11.0, t.finish_btn) + 32.0).max(146.0);
+            let fx = mx + mw - 20.0 - fw_btn;
+            let hov = ctx.hovered(fx, mfy + 10.0, fw_btn, 32.0);
+            ctx.rrect(fx, mfy + 10.0, fw_btn, 32.0, 16.0, if hov { pal.cta_hover } else { pal.cta_bg });
+            ctx.text_center(FontFace::SemiBold, 11.0, fx, mfy + 10.0, fw_btn, 32.0, t.finish_btn, pal.cta_fg);
+            ctx.push_hit(fx, mfy + 10.0, fw_btn, 32.0, UiAction::WizardFinish);
         }
     }
 
     // ------------------------------------------------------------------
-    // Floating Toast (CLS = 0)
+    // Floating Toast
     // ------------------------------------------------------------------
     if let Some((ref msg, kind, _)) = state.toast {
-        let tw = (ctx.measure(FontFace::Regular, 11.0, msg) + 22.0).min(lw - 28.0);
-        let th = 28.0;
-        let tx = lw - 14.0 - tw;
-        let ty = footer_y - 8.0 - th;
-        let (bg, bd, fg) = match kind {
-            ToastKind::Ok => (SIGNAL_OK_DIM, SIGNAL_OK, Rgb(0xC9, 0xF2, 0xDB)),
-            ToastKind::Err => (SIGNAL_CLIP_DIM, SIGNAL_CLIP, Rgb(0xFF, 0xD0, 0xD2)),
-            ToastKind::Info => (BG_SURFACE, BORDER_STRONG, TEXT_PRIMARY),
+        let tw = (ctx.measure(FontFace::SemiBold, 11.0, msg) + 28.0).min(lw - 32.0);
+        let th = 30.0;
+        let tx = lw - pad_x - tw;
+        let ty = footer_y - 10.0 - th;
+        let (bg, fg) = match kind {
+            ToastKind::Ok => (pal.ok_bg, pal.ok_fg),
+            ToastKind::Err => (pal.clip_bg, pal.clip_fg),
+            ToastKind::Info => ((pal.elevated, 255), pal.text_primary),
         };
-        ctx.rrect(tx, ty, tw, th, 4.0, bg);
-        ctx.srrect(tx, ty, tw, th, 4.0, 1.0, bd);
-        ctx.text(FontFace::Regular, 11.0, tx + 11.0, ty, th, msg, fg, Some(tw - 20.0));
+        ctx.shadow(tx, ty, tw, th, 15.0, pal.shadow_alpha);
+        ctx.rrect(tx, ty, tw, th, 15.0, pal.elevated);
+        if !matches!(kind, ToastKind::Info) {
+            ctx.rrect_a(tx, ty, tw, th, 15.0, bg);
+        }
+        ctx.srrect_a(tx, ty, tw, th, 15.0, 1.0, pal.border_strong);
+        ctx.text(FontFace::SemiBold, 11.0, tx + 14.0, ty, th, msg, fg, Some(tw - 24.0));
     }
 
     state.hits = hits;
@@ -1834,6 +2446,7 @@ pub fn render_ui(
 #[allow(clippy::too_many_arguments)]
 fn draw_modal_row(
     ctx: &mut DrawCtx<'_>,
+    pal: ThemePalette,
     x: f32,
     y: f32,
     w: f32,
@@ -1841,12 +2454,14 @@ fn draw_modal_row(
     title: &str,
     detail: &str,
     badge: &str,
-    badge_col: Rgb,
+    badge_bg: (Rgb, u8),
+    badge_fg: Rgb,
 ) {
-    ctx.rrect(x, y, w, h, 4.0, BG_RECESSED);
-    ctx.srrect(x, y, w, h, 4.0, 1.0, BORDER_SUBTLE);
-    let bw = ctx.measure(FontFace::Mono, 10.0, badge) + 4.0;
-    ctx.text(FontFace::Bold, 11.5, x + 12.0, y + 9.0, 18.0, title, TEXT_PRIMARY, Some(w - bw - 30.0));
-    ctx.text(FontFace::Regular, 10.5, x + 12.0, y + 29.0, 18.0, detail, TEXT_SECONDARY, Some(w - bw - 30.0));
-    ctx.text(FontFace::Mono, 10.0, x + w - bw - 10.0, y, h, badge, badge_col, None);
+    ctx.rrect(x, y, w, h, 10.0, pal.recessed);
+    ctx.srrect_a(x, y, w, h, 10.0, 1.0, pal.border_subtle);
+    let bw = ctx.measure(FontFace::Mono, 9.0, badge) + 14.0;
+    ctx.rrect_a(x + w - bw - 12.0, y + (h - 20.0) * 0.5, bw, 20.0, 6.0, badge_bg);
+    ctx.text_center(FontFace::Mono, 9.0, x + w - bw - 12.0, y + (h - 20.0) * 0.5, bw, 20.0, badge, badge_fg);
+    ctx.text(FontFace::SemiBold, 12.0, x + 14.0, y + 10.0, 18.0, title, pal.text_primary, Some(w - bw - 40.0));
+    ctx.text(FontFace::Regular, 10.5, x + 14.0, y + 30.0, 16.0, detail, pal.text_secondary, Some(w - bw - 40.0));
 }

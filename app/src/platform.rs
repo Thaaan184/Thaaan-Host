@@ -219,20 +219,20 @@ pub fn trim_working_set() {
 pub fn trim_working_set() {}
 
 #[cfg(windows)]
-pub fn enable_dark_titlebar(hwnd: isize) {
+pub fn set_titlebar_theme(hwnd: isize, dark: bool) {
     use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
     const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
     const DWMWA_CAPTION_COLOR: u32 = 35;
     unsafe {
-        let dark: i32 = 1;
+        let dark_val: i32 = if dark { 1 } else { 0 };
         let _ = DwmSetWindowAttribute(
             hwnd as *mut _,
             DWMWA_USE_IMMERSIVE_DARK_MODE,
-            &dark as *const i32 as *const _,
+            &dark_val as *const i32 as *const _,
             std::mem::size_of::<i32>() as u32,
         );
-        // #1D1F23 in COLORREF (0x00BBGGRR)
-        let caption_color: u32 = 0x0023_1F1D;
+        // COLORREF is 0x00BBGGRR: Dark #09090B, Light #F4F5F8
+        let caption_color: u32 = if dark { 0x000B_0909 } else { 0x00F8_F5F4 };
         let _ = DwmSetWindowAttribute(
             hwnd as *mut _,
             DWMWA_CAPTION_COLOR,
@@ -243,7 +243,7 @@ pub fn enable_dark_titlebar(hwnd: isize) {
 }
 
 #[cfg(not(windows))]
-pub fn enable_dark_titlebar(_hwnd: isize) {}
+pub fn set_titlebar_theme(_hwnd: isize, _dark: bool) {}
 
 /// Single-instance guard. Returns `None` if another instance is already running (focusing it on Windows).
 #[cfg(windows)]

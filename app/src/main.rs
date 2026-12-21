@@ -307,8 +307,8 @@ impl ThaaanApp {
 
         let mut attrs = WindowAttributes::default()
             .with_title("Thaaan Host")
-            .with_inner_size(LogicalSize::new(980.0, 620.0))
-            .with_min_inner_size(LogicalSize::new(860.0, 540.0))
+            .with_inner_size(LogicalSize::new(920.0, 520.0))
+            .with_min_inner_size(LogicalSize::new(820.0, 460.0))
             .with_resizable(true);
 
         if let Some((rgba, w, h)) = decode_icon_rgba() {
@@ -322,7 +322,7 @@ impl ThaaanApp {
         };
         if let Ok(wh) = raw_win.window_handle() {
             if let RawWindowHandle::Win32(h) = wh.as_raw() {
-                platform::enable_dark_titlebar(h.hwnd.get());
+                platform::set_titlebar_theme(h.hwnd.get(), self.ui.dark_mode);
             }
         }
         let window = Arc::new(raw_win);
@@ -401,6 +401,28 @@ impl ThaaanApp {
                     }
                 }
             }
+            UiAction::ToggleTheme => {
+                let next_dark = !self.ui.dark_mode;
+                self.ui.dark_mode = next_dark;
+                self.rack
+                    .set_theme(Some(if next_dark { "dark" } else { "light" }.to_string()));
+                if let Some(lw) = &self.live {
+                    if let Ok(wh) = lw.window.window_handle() {
+                        if let RawWindowHandle::Win32(h) = wh.as_raw() {
+                            platform::set_titlebar_theme(h.hwnd.get(), next_dark);
+                        }
+                    }
+                }
+            }
+            UiAction::SelectStrip(idx) => {
+                if idx < 3 && self.ui.selected_strip != idx {
+                    self.ui.selected_strip = idx;
+                    self.ui.open_browser_strip = None;
+                    self.ui.browser_query.clear();
+                    self.ui.browser_scroll = 0.0;
+                    self.ui.text_focus = TextFocus::None;
+                }
+            }
             UiAction::ToggleAutostart => {
                 let next = !startup::is_autostart_enabled();
                 match startup::set_autostart_enabled(next) {
@@ -472,11 +494,16 @@ impl ThaaanApp {
                     self.ui.browser_query.clear();
                     self.ui.text_focus = TextFocus::None;
                 } else {
+                    self.ui.selected_strip = strip.min(2);
                     self.ui.open_browser_strip = Some(strip);
                     self.ui.browser_query.clear();
                     self.ui.browser_scroll = 0.0;
                     self.ui.text_focus = TextFocus::BrowserSearch;
                 }
+            }
+            UiAction::SetBrowserFilter(filter) => {
+                self.ui.browser_filter = filter;
+                self.ui.browser_scroll = 0.0;
             }
             UiAction::FocusBrowserInput => {
                 self.ui.text_focus = TextFocus::BrowserSearch;
@@ -753,12 +780,10 @@ impl ApplicationHandler<AppEvent> for ThaaanApp {
                     MouseScrollDelta::LineDelta(_, y) => y * 28.0,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / scale,
                 };
-                if let Some(bs) = self.ui.open_browser_strip {
-                    let _ = bs;
+                if self.ui.open_browser_strip.is_some() {
                     self.ui.browser_scroll = (self.ui.browser_scroll - dy).max(0.0);
-                } else if let Some(lw) = &self.live {
-                    let w = lw.window.inner_size().width as f32 / scale;
-                    let col = ((self.ui.hover_pos.0 / (w / 3.0)).floor() as i32).clamp(0, 2) as usize;
+                } else {
+                    let col = self.ui.selected_strip.min(2);
                     self.ui.strip_scroll[col] = (self.ui.strip_scroll[col] - dy).max(0.0);
                 }
                 self.request_redraw();
@@ -929,6 +954,8 @@ fn main() {
 
     let _ = rack.load_config_if_exists();
     let lang = Lang::from_opt(rack.language().as_deref());
+    let dark_mode = !matches!(rack.theme().as_deref(), Some("light"));
+    let (icon_rgba, icon_w, icon_h) = decode_icon_rgba().unwrap_or_default();
 
     let vm = Arc::new(Mutex::new(VmBridge::default()));
     let initial_vm = vm.lock().poll_snapshot();
@@ -1060,7 +1087,16 @@ fn main() {
         _tray: tray,
         autostart_item,
         renderer: Renderer::new(),
-        ui: UiState::new(lang, init_asio, initial_vm, init_rack),
+        ui: UiState::new(
+            lang,
+            dark_mode,
+            init_asio,
+            initial_vm,
+            init_rack,
+            icon_rgba,
+            icon_w,
+            icon_h,
+        ),
         live: None,
         modifiers: ModifiersState::empty(),
         last_frame: Instant::now(),

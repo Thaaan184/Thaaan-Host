@@ -76,6 +76,8 @@ pub struct HostConfig {
     #[serde(default)]
     pub language: Option<String>,
     #[serde(default)]
+    pub theme: Option<String>,
+    #[serde(default)]
     pub onboarding_done: bool,
     #[serde(default)]
     pub custom_scan_dirs: Vec<String>,
@@ -88,6 +90,7 @@ impl Default for HostConfig {
     fn default() -> Self {
         Self {
             language: None,
+            theme: None,
             onboarding_done: false,
             custom_scan_dirs: Vec::new(),
             bypass_all: false,

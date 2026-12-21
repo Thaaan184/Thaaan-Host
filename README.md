@@ -4,24 +4,24 @@ Host plugin VST2 dan VST3 ringan yang ditulis dengan 100% Pure Rust untuk Window
 
 ![Tampilan Thaaan Host](docs/assets/thaaan-host-ui.png)
 
-## Keunggulan Utama (v1.3.0)
+## Keunggulan Utama (v1.3.1)
 
-- **100% Pure Rust tanpa WebView2:** Seluruh antarmuka Industrial Hardware Rack dirender langsung ke buffer piksel ringan. Saat jendela ditutup ke *system tray*, aplikasi menghancurkan jendela itu beserta cache font dan buffer pikselnya sehingga tidak ada beban render di latar belakang, sementara audio tetap mengalir.
+- **2-Pane Studio Workspace + Toggle Dark/Light:** Tata letak baru (`920 × 520`) membagi tiga kartu ringkasan kanal di kiri dan area kerja plugin di kanan. Seluruh ikon memakai garis vektor tajam. Di dalamnya ada kapsul filter `All | VST3 | VST2`, pencarian dua kolom, serta mode Dark Obsidian dan Light Slate yang tersimpan di `config.json`.
+- **100% Pure Rust tanpa WebView2:** Seluruh antarmuka dirender langsung ke buffer piksel dengan kerning dan koreksi gamma. Saat jendela ditutup ke *system tray*, jendela, cache font, dan buffer pikselnya langsung dihancurkan. Beban render di latar belakang jadi nol, sementara audio tetap mengalir.
 - **Panduan Setup Interaktif 4 Langkah (Bilingual ID / EN):** Saat pertama kali dibuka, pengguna langsung memilih **Bahasa Indonesia** atau **English**. Setelah pilihan bahasa itu tersimpan, panduan memeriksa kondisi audio lalu membantu memilih input aktif untuk disambungkan dalam satu klik tanpa mengubah EQ, Gain, Comp, Gate, ataupun routing bawaan.
-- **Auto-Sleep DSP Per Strip:** Setiap input (`1-2`, `3-4`, `5-6`) punya tombol **`SLEEP`** terpisah di bar routing. Input mikrofon utama dapat dibiarkan hidup terus, sedangkan input gitar yang hening lebih dari tiga detik (`< -96,5 dBFS`) akan tertidur otomatis lalu bangun kembali pada sampel pertama saat sinyal masuk.
-- **Jalur Audio Lintas Platform:** Di Windows, backend memakai `Voicemeeter Insert Virtual ASIO` untuk biner 64-bit maupun 32-bit (termasuk `thiscall` ABI pada `x86`). Di Linux, audio masuk lewat `libjack.so.0` dan `pw-link` untuk PipeWire atau JACK.
+- **Auto-Sleep DSP Per Strip:** Setiap input (`1-2`, `3-4`, `5-6`) punya tombol **`SLEEP`** terpisah di kapsul routing. Input mikrofon utama dapat dibiarkan hidup terus, sedangkan input gitar yang hening lebih dari tiga detik (`< -96,5 dBFS`) akan tertidur otomatis lalu bangun kembali pada sampel pertama saat sinyal masuk.
 
-## Perbandingan Performa (v1.2.1 vs v1.3.0)
+## Perbandingan Performa (v1.2.1 vs Pure Rust)
 
 Angka di bawah ini diukur langsung pada PC Windows dengan **Voicemeeter Banana** aktif serta satu instance `RNNoise` dan dua instance `Thaaan Amp` terpasang.
 
 | Metrik | v1.2.1 (Tauri / WebView2) | v1.3.0 (Pure Rust) | Perubahan |
 |---|---|---|---|
-| RAM Working Set (di *system tray*) | 410,52 MB | 6,11 MB | Turun 98,5% |
-| RAM Private (di *system tray*) | 273,05 MB | 10,88 MB | Turun 96,0% |
-| Pemakaian CPU (di *system tray*) | 3,20% | 0,39% | Turun 87,8% |
-| RAM saat jendela terbuka (WS / Private) | Tidak diukur terpisah | 29,64 MB / 15,46 MB | Ringan |
-| Pemakaian CPU saat jendela terbuka | Tidak diukur terpisah | 0,98% | Rendah |
+| RAM Working Set (di *system tray*) | 410,52 MB | 5,97 MB | Turun 98,5% |
+| RAM Private (di *system tray*) | 273,05 MB | 10,75 MB | Turun 96,1% |
+| Pemakaian CPU (di *system tray*) | 3,20% | 0,33% | Turun 89,7% |
+| RAM saat jendela terbuka (WS / Private) | Tidak diukur terpisah | 29,55 MB / 15,34 MB | Ringan |
+| Pemakaian CPU saat jendela terbuka | Tidak diukur terpisah | 0,91% | Rendah |
 | Jumlah proses aktif | 7 proses (6 `msedgewebview2.exe`) | 1 proses | Tunggal |
 | Ukuran biner `ThaaanHost.exe` (x64) | 9,19 MB | 1,56 MB | Turun 83,0% |
 
@@ -33,12 +33,12 @@ Unduh berkas sesuai sistem operasi Anda dari halaman [Releases](https://github.c
 
 | Platform | Berkas | Catatan |
 |---|---|---|
-| Windows 64-bit (Installer) | `Thaaan-Host-v1.3.0-win64-setup.exe` | Tanpa izin admin, otomatis menawarkan pembukaan Panduan Setup setelah selesai. |
-| Windows 64-bit (Portabel) | `Thaaan-Host-v1.3.0-win64-portable.zip` | Ekstrak ke folder permanen lalu jalankan `ThaaanHost.exe`. |
-| Windows 32-bit (Installer) | `Thaaan-Host-v1.3.0-win32-setup.exe` | Khusus Windows 32-bit atau plugin VST2/VST3 32-bit (`x86-win`). |
-| Windows 32-bit (Portabel) | `Thaaan-Host-v1.3.0-win32-portable.zip` | Memakai `VoicemeeterRemote.dll` dan `vbvmins_asiodriver.dll` (`WOW6432Node`). |
-| Linux 64-bit (Debian/Ubuntu) | `Thaaan-Host-v1.3.0-linux-x86_64.deb` | Terhubung ke PipeWire (`pipewire-jack`) atau JACK2. |
-| Linux 64-bit (Portabel) | `Thaaan-Host-v1.3.0-linux-x86_64.tar.gz` | Jalankan `./install.sh` untuk memasang ke `~/.local/bin`. |
+| Windows 64-bit (Installer) | `Thaaan-Host-v1.3.1-win64-setup.exe` | Tanpa izin admin, otomatis menawarkan pembukaan Panduan Setup setelah selesai. |
+| Windows 64-bit (Portabel) | `Thaaan-Host-v1.3.1-win64-portable.zip` | Ekstrak ke folder permanen lalu jalankan `ThaaanHost.exe`. |
+| Windows 32-bit (Installer) | `Thaaan-Host-v1.3.1-win32-setup.exe` | Khusus Windows 32-bit atau plugin VST2/VST3 32-bit (`x86-win`). |
+| Windows 32-bit (Portabel) | `Thaaan-Host-v1.3.1-win32-portable.zip` | Memakai `VoicemeeterRemote.dll` dan `vbvmins_asiodriver.dll` (`WOW6432Node`). |
+| Linux 64-bit (Debian/Ubuntu) | `Thaaan-Host-v1.3.1-linux-x86_64.deb` | Terhubung ke PipeWire (`pipewire-jack`) atau JACK2. |
+| Linux 64-bit (Portabel) | `Thaaan-Host-v1.3.1-linux-x86_64.tar.gz` | Jalankan `./install.sh` untuk memasang ke `~/.local/bin`. |
 
 ## Catatan Kompatibilitas
 
@@ -48,14 +48,14 @@ Unduh berkas sesuai sistem operasi Anda dari halaman [Releases](https://github.c
 ## Panduan Langkah demi Langkah
 
 1. **Pasang aplikasi:** Jalankan installer sesuai sistem operasi Anda. Pada Windows, wizard instalasi menawarkan opsi langsung membuka Thaaan Host agar Panduan Setup muncul di layar.
-2. **Langkah 1 di aplikasi (Pilih Bahasa):** Klik kartu **Bahasa Indonesia** atau **English** supaya seluruh panduan memakai bahasa pilihan Anda. Bahasa itu bisa diganti kapan saja lewat tombol **ID / EN** di sudut atas jendela Setup.
-3. **Langkah 2 (Cek Aplikasi Audio):** Aplikasi memeriksa apakah Voicemeeter Banana/Potato (atau PipeWire di Linux) sudah hidup dan mendeteksi bila ada host lain yang masih menahan jalur audio. Tekan **Buka Voicemeeter** bila aplikasi itu belum berjalan, lalu tekan **Cek Ulang**.
+2. **Langkah 1 di aplikasi (Pilih Bahasa):** Klik kartu **Bahasa Indonesia** atau **English** supaya seluruh panduan memakai bahasa pilihan Anda. Bahasa itu bisa diganti kapan saja lewat tombol **ID / EN** di footer atau sudut atas jendela Setup.
+3. **Langkah 2 (Cek Aplikasi Audio):** Aplikasi mengecek apakah Voicemeeter Banana/Potato (atau PipeWire di Linux) aktif serta mendeteksi konflik host audio lain. Tekan **Buka Voicemeeter** bila belum berjalan, lalu tekan **Cek Ulang**.
 4. **Langkah 3 (Sambungkan Jalur Insert Otomatis):** Centang input yang aktif (`1-2`, `3-4`, atau `5-6`) sesuai nama mikrofon maupun *line-in* yang tertera, kemudian klik **Sambungkan Otomatis**. Proses ini hanya menyalakan baris `Patch.Insert[0..5]` di Voicemeeter. Setelan EQ, Gain, Comp, Gate, dan arah suara Anda tidak tersentuh.
 5. **Langkah 4 (Plugin dan Startup):** Klik **Buka Folder** untuk menambahkan ekstensi VST3, misalnya [Thaaan Amp](https://github.com/Thaaan184/VST3-Extention/releases), lalu tekan **Scan Ulang**. Anda juga bisa menyalakan opsi *startup* agar aplikasi langsung standby di *system tray* saat komputer dinyalakan.
 
 ## Cara Menghemat CPU dengan Toggle `SLEEP`
 
-Tiap strip memiliki lima tombol sejajar: `MONO`, `A1`, `B1`, `MUTE`, dan `SLEEP`. Nyalakan **`SLEEP`** pada input gitar atau input cadangan yang jarang berbunyi. Saat input beserta ekor reverb atau delay benar-benar hening selama tiga detik, plugin di strip tersebut dilewati tanpa membebani CPU, lalu bangun seketika pada sampel suara pertama. Untuk mikrofon utama, matikan saja **`SLEEP`**.
+Di panel kanan tiap kanal tersedia kapsul routing berisi lima kontrol: `MONO`, `A1`, `B1`, `MUTE`, dan `SLEEP`. Nyalakan **`SLEEP`** pada input gitar atau input cadangan yang jarang berbunyi. Saat input beserta ekor reverb atau delay benar-benar hening selama tiga detik, plugin di strip tersebut dilewati tanpa membebani CPU, lalu bangun seketika pada sampel suara pertama. Untuk mikrofon utama, matikan saja **`SLEEP`**.
 
 ## Build dari Sumber (Murni Rust)
 
@@ -80,4 +80,4 @@ Di Linux (Ubuntu/Debian), pasang dulu pustaka sistem `libgtk-3-dev libayatana-ap
 | `crates/asio-insert` | Backend audio real-time: Windows COM `IASIO` (`x64`/`x86` `thiscall`) dengan Condvar hemat CPU dan Linux `libjack.so.0` (PipeWire/JACK). |
 | `crates/plugin-host` | Pemindai PE32/PE32+/ELF64, loader VST2/VST3 COM dengan `IParameterChanges`, editor Win32 berbasis `GetMessageW` (`0` wakeup saat idle), dan rak dengan Auto-Sleep per strip. |
 | `crates/vm-bridge` | Jembatan `VoicemeeterRemote64.dll` / `VoicemeeterRemote.dll` dengan `poll_lightweight` tanpa alokasi memori serta adapter PipeWire `pw-link` di Linux. |
-| `app` | Aplikasi native `winit` + `softbuffer` + `tiny-skia` + `ab_glyph`, sistem terjemahan ID/EN, wizard onboarding 4 langkah, dan *Destroy-on-Tray*. |
+| `app` | Aplikasi native `winit` + `softbuffer` + `tiny-skia` + `ab_glyph`, renderer kerning + gamma LUT, ikon vektor, tema Dark/Light, wizard onboarding 4 langkah, dan *Destroy-on-Tray*. |

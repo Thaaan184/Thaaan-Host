@@ -61,6 +61,7 @@ pub struct AudioRack {
     strip_silent_samples: [AtomicU32; STRIP_COUNT],
     bypass_all: AtomicBool,
     language: Mutex<Option<String>>,
+    theme: Mutex<Option<String>>,
     onboarding_done: AtomicBool,
     custom_scan_dirs: Mutex<Vec<String>>,
     sample_rate: Mutex<f64>,
@@ -129,6 +130,7 @@ impl AudioRack {
             ],
             bypass_all: AtomicBool::new(false),
             language: Mutex::new(defaults.language),
+            theme: Mutex::new(defaults.theme),
             onboarding_done: AtomicBool::new(defaults.onboarding_done),
             custom_scan_dirs: Mutex::new(defaults.custom_scan_dirs),
             sample_rate: Mutex::new(sample_rate.max(8_000.0)),
@@ -151,6 +153,15 @@ impl AudioRack {
 
     pub fn set_language(&self, lang: Option<String>) {
         *self.language.lock() = lang;
+        let _ = self.save_config();
+    }
+
+    pub fn theme(&self) -> Option<String> {
+        self.theme.lock().clone()
+    }
+
+    pub fn set_theme(&self, theme: Option<String>) {
+        *self.theme.lock() = theme;
         let _ = self.save_config();
     }
 
@@ -539,6 +550,7 @@ impl AudioRack {
 
         HostConfig {
             language: self.language.lock().clone(),
+            theme: self.theme.lock().clone(),
             onboarding_done: self.onboarding_done.load(Ordering::Acquire),
             custom_scan_dirs: self.custom_scan_dirs.lock().clone(),
             bypass_all: self.bypass_all.load(Ordering::Acquire),
@@ -584,6 +596,7 @@ impl AudioRack {
 
         HostConfig {
             language: self.language.lock().clone(),
+            theme: self.theme.lock().clone(),
             onboarding_done: self.onboarding_done.load(Ordering::Acquire),
             custom_scan_dirs: self.custom_scan_dirs.lock().clone(),
             bypass_all: self.bypass_all.load(Ordering::Acquire),
@@ -609,6 +622,7 @@ impl AudioRack {
         let text = fs::read_to_string(&self.config_path)?;
         let cfg: HostConfig = serde_json::from_str(&text)?;
         *self.language.lock() = cfg.language;
+        *self.theme.lock() = cfg.theme;
         self.onboarding_done
             .store(cfg.onboarding_done, Ordering::Release);
         *self.custom_scan_dirs.lock() = cfg.custom_scan_dirs;
