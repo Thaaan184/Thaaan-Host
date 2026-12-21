@@ -1,40 +1,29 @@
 [package]
 name = "thaaan-host"
-version = "1.3.2"
+version = "1.3.3"
 edition = "2021"
 
 [[bin]]
 name = "ThaaanHost"
 path = "src/main.rs"
 
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
 [dependencies]
 asio-insert = { path = "../crates/asio-insert" }
 plugin-host = { path = "../crates/plugin-host" }
 vm-bridge = { path = "../crates/vm-bridge" }
 parking_lot = "0.12"
-winit = "0.30"
-softbuffer = "0.4"
-tiny-skia = "0.11"
-ab_glyph = "0.2"
-tray-icon = { version = "0.19", default-features = false }
-png = "0.17"
-
-[target.'cfg(target_os = "linux")'.dependencies]
-gtk = "0.18"
-
-[target.'cfg(windows)'.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
 winreg = "0.56"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_System_Com",
-    "Win32_System_DataExchange",
     "Win32_System_Diagnostics_ToolHelp",
-    "Win32_System_Memory",
     "Win32_System_ProcessStatus",
     "Win32_System_Threading",
-    "Win32_Graphics_Dwm",
     "Win32_UI_WindowsAndMessaging",
 ] }
-
-[target.'cfg(windows)'.build-dependencies]
-winresource = "0.1"
+tauri = { version = "2", features = ["tray-icon", "image-png", "custom-protocol"] }

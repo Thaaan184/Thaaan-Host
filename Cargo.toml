@@ -4,12 +4,11 @@ members = [
     "crates/asio-insert",
     "crates/plugin-host",
     "crates/vm-bridge",
-    "app",
+    "src-tauri",
 ]
 
 [profile.release]
 opt-level = 3
-lto = true
+lto = "thin"
 codegen-units = 1
 strip = "symbols"
-panic = "abort"

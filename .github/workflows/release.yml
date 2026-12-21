@@ -1,4 +1,4 @@
-name: Release Multi-Platform (Win64, Win32, Linux)
+name: Release Windows x64
 
 on:
   push:
@@ -13,6 +13,14 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Build UI
+        working-directory: ui
+        run: npm ci && npm run build
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
@@ -41,69 +49,8 @@ jobs:
           name: win64
           path: release/*
 
-  build-win32:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: i686-pc-windows-msvc
-      - name: Install NSIS
-        run: choco install nsis -y
-      - name: Build release (x86)
-        run: cargo build --release --target i686-pc-windows-msvc
-      - name: Package Win32 installer and portable zip
-        shell: pwsh
-        run: |
-          $tag = "${{ github.ref_name }}"
-          New-Item -ItemType Directory -Force -Path release | Out-Null
-          & "C:\Program Files (x86)\NSIS\makensis.exe" installer\thaaan-host-x86.nsi
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $exe = Get-ChildItem "release\Thaaan-Host-*-win32-setup.exe" | Select-Object -First 1
-          if ($exe.Name -ne "Thaaan-Host-$tag-win32-setup.exe") { Move-Item $exe.FullName "release\Thaaan-Host-$tag-win32-setup.exe" -Force }
-          $stage = Join-Path $env:RUNNER_TEMP "thaaan-win32"
-          New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item "target\i686-pc-windows-msvc\release\ThaaanHost.exe" $stage -Force
-          Copy-Item "README.md" $stage -Force
-          Compress-Archive -Path "$stage\*" -DestinationPath "release\Thaaan-Host-$tag-win32-portable.zip" -Force
-      - uses: actions/upload-artifact@v4
-        with:
-          name: win32
-          path: release/*
-
-  build-linux:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-unknown-linux-gnu
-      - name: Install Linux audio & GUI dev libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libayatana-appindicator3-dev libx11-dev libjack-jackd2-dev dpkg-dev
-      - name: Test workspace (Linux)
-        run: cargo test --workspace
-      - name: Build release (Linux x86_64)
-        run: cargo build --release
-      - name: Package .deb and .tar.gz
-        run: |
-          TAG="${{ github.ref_name }}"
-          VER="${TAG#v}"
-          chmod +x installer/linux/build-deb.sh installer/linux/install.sh
-          ./installer/linux/build-deb.sh "$VER" "target/release/ThaaanHost"
-          STAGE="$(mktemp -d)"
-          cp target/release/ThaaanHost "$STAGE/"
-          cp installer/linux/install.sh installer/linux/thaaan-host.desktop assets/icons/128x128.png README.md "$STAGE/"
-          tar -czf "release/Thaaan-Host-${TAG}-linux-x86_64.tar.gz" -C "$STAGE" .
-          rm -rf "$STAGE"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linux
-          path: release/*
-
   publish-release:
-    needs: [build-win64, build-win32, build-linux]
+    needs: [build-win64]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
