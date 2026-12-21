@@ -259,6 +259,57 @@ mod tests {
         assert!(json_str.contains("\"od_bypass\":{\"bool\":false}"));
     }
 
+    #[cfg(all(windows, target_pointer_width = "64"))]
+    #[test]
+    fn removing_one_of_two_vst3_instances_and_rnnoise_does_not_crash() {
+        let rnnoise_path =
+            r"D:\App\Light Host 1.2.1 Win64\Plugin\win-rnnoise\vst\rnnoise_stereo.dll";
+        let amp_path =
+            r"C:\Program Files\Common Files\VST3\ThaaanAmp.vst3\Contents\x86_64-win\ThaaanAmp.vst3";
+        if !Path::new(rnnoise_path).is_file() || !Path::new(amp_path).is_file() {
+            return;
+        }
+
+        let tmp_cfg = std::env::temp_dir().join("thaaan_host_unload_test.json");
+        let _ = std::fs::remove_file(&tmp_cfg);
+        let rack = AudioRack::new(Some(tmp_cfg.clone()), 48_000.0);
+        let rn = PluginDescriptor {
+            id: "vst2:rnnoise".to_string(),
+            name: "rnnoise_stereo".to_string(),
+            vendor: "werman".to_string(),
+            format: PluginFormat::Vst2,
+            path: rnnoise_path.to_string(),
+        };
+        let amp = PluginDescriptor {
+            id: "vst3:thaaanamp".to_string(),
+            name: "Thaaan Amp".to_string(),
+            vendor: "Thaaan".to_string(),
+            format: PluginFormat::Vst3,
+            path: amp_path.to_string(),
+        };
+
+        rack.add_plugin(0, &rn, None, false, Some("t-rn".to_string())).unwrap();
+        rack.add_plugin(0, &amp, None, false, Some("t-amp0".to_string())).unwrap();
+        rack.add_plugin(1, &amp, None, false, Some("t-amp1".to_string())).unwrap();
+
+        assert!(rack.remove_plugin(0, "t-amp0"));
+
+        let frames = 512;
+        let in_sig = vec![0.15f32; frames];
+        let mut out_l = vec![0.0f32; frames];
+        let mut out_r = vec![0.0f32; frames];
+        rack.process_strip(0, 48_000.0, true, &in_sig, &in_sig, &mut out_l, &mut out_r);
+        rack.process_strip(1, 48_000.0, true, &in_sig, &in_sig, &mut out_l, &mut out_r);
+        assert!(out_l.iter().all(|x| x.is_finite()));
+
+        assert!(rack.remove_plugin(0, "t-rn"));
+        rack.process_strip(1, 48_000.0, true, &in_sig, &in_sig, &mut out_l, &mut out_r);
+        assert!(out_l.iter().all(|x| x.is_finite()));
+
+        rack.shutdown();
+        let _ = std::fs::remove_file(&tmp_cfg);
+    }
+
     impl AudioRack {
         fn add_plugin_dummy_for_test(&self, strip_index: usize, calls: Arc<AtomicUsize>) {
             let slot = Arc::new(rack::LoadedSlot {

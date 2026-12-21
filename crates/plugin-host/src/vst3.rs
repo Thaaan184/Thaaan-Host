@@ -697,7 +697,8 @@ pub struct Vst3Plugin {
     comp_handler: Box<ComponentHandler>,
     pending_edits: PendingParamEdits,
     param_changes: Box<HostParameterChanges>,
-    lib: Library,
+    // Keep library pinned for process lifetime so multi-instance VST3 globals stay valid.
+    lib: std::mem::ManuallyDrop<Library>,
     name: String,
     vendor: String,
     path: String,
@@ -722,13 +723,17 @@ impl Vst3Plugin {
                 msg: e.to_string(),
             })?;
 
-            #[cfg(windows)]
-            if let Ok(init_dll) = lib.get::<unsafe extern "C" fn() -> bool>(b"InitDll\0") {
-                let _ = init_dll();
-            }
-            #[cfg(target_os = "linux")]
-            if let Ok(mod_entry) = lib.get::<unsafe extern "C" fn(*mut c_void) -> bool>(b"ModuleEntry\0") {
-                let _ = mod_entry(ptr::null_mut());
+            if crate::types::mark_vst3_module_initialized(path) {
+                #[cfg(windows)]
+                if let Ok(init_dll) = lib.get::<unsafe extern "C" fn() -> bool>(b"InitDll\0") {
+                    let _ = init_dll();
+                }
+                #[cfg(target_os = "linux")]
+                if let Ok(mod_entry) =
+                    lib.get::<unsafe extern "C" fn(*mut c_void) -> bool>(b"ModuleEntry\0")
+                {
+                    let _ = mod_entry(ptr::null_mut());
+                }
             }
 
             let get_factory: Symbol<unsafe extern "C" fn() -> *mut c_void> = lib
@@ -912,7 +917,7 @@ impl Vst3Plugin {
                 comp_handler,
                 pending_edits,
                 param_changes: HostParameterChanges::new_boxed(),
-                lib,
+                lib: std::mem::ManuallyDrop::new(lib),
                 name,
                 vendor,
                 path: path.to_string(),
@@ -1277,14 +1282,8 @@ impl Drop for Vst3Plugin {
             com_release(self.component);
             com_release(self.factory);
 
-            #[cfg(windows)]
-            if let Ok(exit_dll) = self.lib.get::<unsafe extern "C" fn() -> bool>(b"ExitDll\0") {
-                let _ = exit_dll();
-            }
-            #[cfg(target_os = "linux")]
-            if let Ok(mod_exit) = self.lib.get::<unsafe extern "C" fn() -> bool>(b"ModuleExit\0") {
-                let _ = mod_exit();
-            }
+            // Never call ExitDll/ModuleExit or FreeLibrary mid-process while sibling instances may run.
+            crate::types::pin_plugin_library(std::mem::ManuallyDrop::take(&mut self.lib));
             // Keep host_app and comp_handler dropped automatically after plugin COM teardown.
             let _ = (&self.host_app, &self.comp_handler);
         }

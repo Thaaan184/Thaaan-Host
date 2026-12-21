@@ -559,6 +559,12 @@ impl ThaaanApp {
             UiAction::CloseModal => {
                 self.ui.modal_open = false;
                 self.ui.wizard_result = None;
+                let has_setup = self.ui.vm.connected
+                    || self.ui.rack.strips.iter().any(|s| !s.plugins.is_empty());
+                if !self.rack.onboarding_done() && has_setup {
+                    self.rack.set_onboarding_done(true);
+                    self.ui.rack.onboarding_done = true;
+                }
             }
             UiAction::SetLang(lang) => {
                 self.ui.lang = lang;
@@ -797,7 +803,8 @@ impl ApplicationHandler<AppEvent> for ThaaanApp {
                 match key_ev.logical_key {
                     Key::Named(NamedKey::Escape) => {
                         if self.ui.modal_open {
-                            self.ui.modal_open = false;
+                            self.handle_action(UiAction::CloseModal);
+                            return;
                         } else if self.ui.folders_open {
                             self.ui.folders_open = false;
                             self.ui.text_focus = TextFocus::None;

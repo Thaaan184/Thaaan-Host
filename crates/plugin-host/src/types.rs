@@ -1,6 +1,31 @@
+use libloading::Library;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use thiserror::Error;
+
+static PINNED_LIBS: OnceLock<Mutex<Vec<Library>>> = OnceLock::new();
+static INITIALIZED_VST3_MODULES: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+/// Pins a plugin dynamic library for the lifetime of the process so Win32/JUCE window classes
+/// and multi-instance VST3 globals are never unmapped mid-process via `FreeLibrary`.
+pub fn pin_plugin_library(lib: Library) {
+    PINNED_LIBS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .push(lib);
+}
+
+/// Returns `true` only on the first load of a given VST3 module path in this process.
+pub fn mark_vst3_module_initialized(path: &str) -> bool {
+    let key = path.to_ascii_lowercase();
+    INITIALIZED_VST3_MODULES
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .insert(key)
+}
 
 #[cfg(windows)]
 pub type NativeWindowHandle = windows_sys::Win32::Foundation::HWND;

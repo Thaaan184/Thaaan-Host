@@ -623,8 +623,9 @@ impl AudioRack {
         let cfg: HostConfig = serde_json::from_str(&text)?;
         *self.language.lock() = cfg.language;
         *self.theme.lock() = cfg.theme;
-        self.onboarding_done
-            .store(cfg.onboarding_done, Ordering::Release);
+        let has_existing_plugins = cfg.strips.iter().any(|s| !s.plugins.is_empty());
+        let done = cfg.onboarding_done || has_existing_plugins;
+        self.onboarding_done.store(done, Ordering::Release);
         *self.custom_scan_dirs.lock() = cfg.custom_scan_dirs;
         self.bypass_all.store(cfg.bypass_all, Ordering::Release);
 

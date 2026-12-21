@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${1:-1.3.1}"
+VERSION="${1:-1.3.2}"
 BIN="${2:-target/release/ThaaanHost}"
 OUT_DIR="release"
 PKG_ROOT="$(mktemp -d)"

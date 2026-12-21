@@ -1,7 +1,7 @@
 !include "MUI2.nsh"
 
 Name "Thaaan Host (64-bit)"
-OutFile "..\release\Thaaan-Host-v1.3.1-win64-setup.exe"
+OutFile "..\release\Thaaan-Host-v1.3.2-win64-setup.exe"
 Unicode True
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
@@ -40,7 +40,7 @@ Section "Thaaan Host" SecMain
     WriteUninstaller "$INSTDIR\Uninstall.exe"
 
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ThaaanHost" "DisplayName" "Thaaan Host (64-bit)"
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ThaaanHost" "DisplayVersion" "1.3.1"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ThaaanHost" "DisplayVersion" "1.3.2"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ThaaanHost" "Publisher" "Thaaan"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ThaaanHost" "InstallLocation" "$INSTDIR"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ThaaanHost" "DisplayIcon" "$INSTDIR\icon.ico"

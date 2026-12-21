@@ -145,8 +145,8 @@ unsafe extern "C" fn audio_master_callback(
 
 pub struct Vst2Plugin {
     effect: *mut AEffect,
-    // Keep library alive until after effClose completes.
-    _lib: Library,
+    // Keep library pinned for process lifetime to avoid JUCE hidden WndProc crashes on FreeLibrary.
+    lib: std::mem::ManuallyDrop<Library>,
     name: String,
     vendor: String,
     path: String,
@@ -221,7 +221,7 @@ impl Vst2Plugin {
 
             let mut plugin = Self {
                 effect,
-                _lib: lib,
+                lib: std::mem::ManuallyDrop::new(lib),
                 name,
                 vendor,
                 path: path.to_string(),
@@ -495,6 +495,7 @@ impl Drop for Vst2Plugin {
             disp(self.effect, EFF_STOP_PROCESS, 0, 0, ptr::null_mut(), 0.0);
             disp(self.effect, EFF_MAINS_CHANGED, 0, 0, ptr::null_mut(), 0.0);
             disp(self.effect, EFF_CLOSE, 0, 0, ptr::null_mut(), 0.0);
+            crate::types::pin_plugin_library(std::mem::ManuallyDrop::take(&mut self.lib));
         }
     }
 }

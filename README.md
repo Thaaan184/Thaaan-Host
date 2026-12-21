@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Thaaan184/Thaaan-Host/releases">Unduh Rilis Terbaru (v1.3.1)</a>
+  <a href="https://github.com/Thaaan184/Thaaan-Host/releases">Unduh Rilis Terbaru (v1.3.2)</a>
   &nbsp;&middot;&nbsp;
   <a href="#integrasi-ekosistem">Integrasi</a>
   &nbsp;&middot;&nbsp;
@@ -55,12 +55,12 @@ Ambil berkas sesuai sistem operasi Anda di halaman [Releases](https://github.com
 
 | Platform | Berkas | Keterangan |
 |---|---|---|
-| Windows 64-bit (Installer) | `Thaaan-Host-v1.3.1-win64-setup.exe` | Tanpa izin admin, langsung menawarkan pembukaan Panduan Setup. |
-| Windows 64-bit (Portabel) | `Thaaan-Host-v1.3.1-win64-portable.zip` | Ekstrak ke folder permanen lalu jalankan `ThaaanHost.exe`. |
-| Windows 32-bit (Installer) | `Thaaan-Host-v1.3.1-win32-setup.exe` | Untuk Windows 32-bit atau plugin VST2/VST3 32-bit (`x86-win`). |
-| Windows 32-bit (Portabel) | `Thaaan-Host-v1.3.1-win32-portable.zip` | Mendukung `VoicemeeterRemote.dll` (`WOW6432Node`). |
-| Linux 64-bit (Debian/Ubuntu) | `Thaaan-Host-v1.3.1-linux-x86_64.deb` | Terhubung ke PipeWire (`pipewire-jack`) atau JACK2. |
-| Linux 64-bit (Portabel) | `Thaaan-Host-v1.3.1-linux-x86_64.tar.gz` | Jalankan `./install.sh` untuk memasang ke `~/.local/bin`. |
+| Windows 64-bit (Installer) | `Thaaan-Host-v1.3.2-win64-setup.exe` | Tanpa izin admin, langsung menawarkan pembukaan Panduan Setup. |
+| Windows 64-bit (Portabel) | `Thaaan-Host-v1.3.2-win64-portable.zip` | Ekstrak ke folder permanen lalu jalankan `ThaaanHost.exe`. |
+| Windows 32-bit (Installer) | `Thaaan-Host-v1.3.2-win32-setup.exe` | Untuk Windows 32-bit atau plugin VST2/VST3 32-bit (`x86-win`). |
+| Windows 32-bit (Portabel) | `Thaaan-Host-v1.3.2-win32-portable.zip` | Mendukung `VoicemeeterRemote.dll` (`WOW6432Node`). |
+| Linux 64-bit (Debian/Ubuntu) | `Thaaan-Host-v1.3.2-linux-x86_64.deb` | Terhubung ke PipeWire (`pipewire-jack`) atau JACK2. |
+| Linux 64-bit (Portabel) | `Thaaan-Host-v1.3.2-linux-x86_64.tar.gz` | Jalankan `./install.sh` untuk memasang ke `~/.local/bin`. |
 
 **Catatan kompatibilitas:**
 
